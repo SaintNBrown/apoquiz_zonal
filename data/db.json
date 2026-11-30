@@ -1,0 +1,118 @@
+{
+  "zones": [
+    {
+      "id": "qg4lb8d89jcmx1vp0q8",
+      "name": "Ikot Ekpene Zone",
+      "color": "#147aff"
+    },
+    {
+      "id": "0kxvbhh3gsgrmx1vpf97",
+      "name": "Ika Zone",
+      "color": "#0049a8"
+    },
+    {
+      "id": "ih28edwlmpbmx1vpjg6",
+      "name": "Utu Ikot Ekpo Zone",
+      "color": "#2bcff7"
+    },
+    {
+      "id": "zaa7616hy5mx1vps9u",
+      "name": "Abak Zone",
+      "color": "#ff0000"
+    },
+    {
+      "id": "9gn9nll8074mx1vpxrn",
+      "name": "Ibiaku Zone",
+      "color": "#f78e2b"
+    },
+    {
+      "id": "znyfyd67oslmx1vq36q",
+      "name": "Ikot Mbon Ikono Zone",
+      "color": "#eaf72b"
+    },
+    {
+      "id": "fn4mx825uo6mx36if9f",
+      "name": "Eket Zone",
+      "color": "#C2410C"
+    }
+  ],
+  "questions": [
+    {
+      "id": "7186b76e-0e05-42db-8f44-ea76a90ae149",
+      "round": 2,
+      "text": "Which Gospel contains the longest “High Priestly Prayer” of Jesus?",
+      "options": [
+        "Matthew",
+        "Mark",
+        "Luke",
+        "John"
+      ],
+      "correct": 3,
+      "answer": "",
+      "points": 0,
+      "active": true
+    },
+    {
+      "id": "4ef91a89-a2ed-4fed-bca5-4d217a0772c3",
+      "round": 2,
+      "text": "Who was thrown into the lions’ den for praying to God?",
+      "options": [
+        "Daniel",
+        "Elijah",
+        "Jonah",
+        "Samson"
+      ],
+      "correct": 0,
+      "answer": "",
+      "points": 0,
+      "active": true
+    },
+    {
+      "id": "815ee469-756b-48fc-b44a-d95d2479465f",
+      "round": 2,
+      "text": "How many disciples did Jesus choose?",
+      "options": [
+        "7",
+        "10",
+        "12",
+        "70"
+      ],
+      "correct": 2,
+      "answer": "",
+      "points": 0,
+      "active": true
+    },
+    {
+      "id": "44c128f5-3742-4b8f-b27b-a68d42b980dc",
+      "round": 4,
+      "text": "In Luke 2:36, Anna the prophetess was the daughter of ____, of the tribe of Aser.",
+      "options": [],
+      "correct": -1,
+      "answer": "Phanuel",
+      "points": 0,
+      "active": true
+    }
+  ],
+  "settings": {
+    "round2": {
+      "count": 15,
+      "seconds": 15,
+      "maxPoints": 1000,
+      "minPercent": 30
+    },
+    "round3": {
+      "tiles": 25,
+      "seconds": 30,
+      "pointsPerTile": 1000
+    },
+    "round4": {
+      "count": 10,
+      "seconds": 60,
+      "pointsPerCorrect": 1000
+    },
+    "audience": {
+      "pointsPerCorrect": 100,
+      "leaderboardSize": 100
+    }
+  }
+}

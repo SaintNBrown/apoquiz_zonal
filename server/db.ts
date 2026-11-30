@@ -1,0 +1,139 @@
+import fs from 'fs';
+import path from 'path';
+import { randomUUID } from 'crypto';
+import { zones as seedZones } from '../src/zones.tsx';
+import type { Question, RoundNo, Settings, Zone } from '../shared/types';
+
+/** Firm, saturated colours that all read clearly with white text. */
+export const PALETTE = ['#2563EB', '#EA580C', '#16A34A', '#7C3AED', '#DB2777', '#0891B2', '#B45309', '#DC2626', '#0D9488', '#4F46E5', '#9333EA', '#0284C7', '#65A30D', '#C2410C', '#BE185D', '#1D4ED8'];
+function pickColor(used: Set<string>) {
+  const free = PALETTE.filter((c) => !used.has(c.toLowerCase()));
+  const pool = free.length ? free : PALETTE;
+  const c = pool[Math.floor(Math.random() * pool.length)];
+  used.add(c.toLowerCase());
+  return c;
+}
+function withColors(list: { id: string; name: string }[]): Zone[] {
+  const used = new Set<string>();
+  return list.map((z) => ({ id: z.id, name: z.name, color: pickColor(used) }));
+}
+
+export interface Db { zones: Zone[]; questions: Question[]; settings: Settings }
+
+export const DEFAULT_SETTINGS: Settings = {
+  round2: { count: 20, seconds: 15, maxPoints: 1000, minPercent: 30 },
+  round3: { tiles: 25, seconds: 30, pointsPerTile: 1000 },
+  round4: { count: 10, seconds: 60, pointsPerCorrect: 1000 },
+  audience: { pointsPerCorrect: 100, leaderboardSize: 100 },
+};
+
+const mc = (round: RoundNo, text: string, options: string[], correct: number, points = 0): Question =>
+  ({ id: randomUUID(), round, text, options, correct, answer: '', points, active: true });
+const spoken = (text: string, answer: string): Question =>
+  ({ id: randomUUID(), round: 4, text, options: [], correct: -1, answer, points: 0, active: true });
+const seedQuestions: Question[] = [
+  mc(2, 'Which Gospel contains the longest “High Priestly Prayer” of Jesus?', ['Matthew', 'Mark', 'Luke', 'John'], 3),
+  mc(2, 'Who was thrown into the lions’ den for praying to God?', ['Daniel', 'Elijah', 'Jonah', 'Samson'], 0),
+  mc(2, 'How many disciples did Jesus choose?', ['7', '10', '12', '70'], 2),
+  mc(3, 'Who built the ark?', ['Moses', 'Noah', 'Abraham', 'Joshua'], 1, 1000),
+  mc(3, 'Which book comes right after Psalms?', ['Proverbs', 'Job', 'Isaiah', 'Ecclesiastes'], 0, 1500),
+  mc(3, 'Who was the first king of Israel?', ['David', 'Solomon', 'Saul', 'Samuel'], 2, 1000),
+  spoken('In Luke 2:36, Anna the prophetess was the daughter of ____, of the tribe of Aser.', 'Phanuel'),
+  spoken('Who replaced Judas Iscariot as an apostle?', 'Matthias'),
+];
+
+const FILE = path.resolve(process.env.DATA_FILE ?? 'data/db.json');
+
+function load(): Db {
+  try {
+    const d = JSON.parse(fs.readFileSync(FILE, 'utf8'));
+    const st = d.settings ?? {};
+    return {
+      zones: d.zones ?? withColors(seedZones),
+      // Round 1 now happens offline, so older "round 1" questions become Round 2.
+      questions: (d.questions ?? seedQuestions).map((x: Omit<Question, "round"> & { round: number }) => ({ ...x, round: x.round === 1 ? 2 : x.round })),
+      settings: {
+        round2: { ...DEFAULT_SETTINGS.round2, ...(st.round2 ?? st.round1) },
+        round3: { ...DEFAULT_SETTINGS.round3, ...st.round3 },
+        round4: { ...DEFAULT_SETTINGS.round4, ...st.round4 },
+        audience: { ...DEFAULT_SETTINGS.audience, ...st.audience },
+      },
+    };
+  } catch {
+    return { zones: withColors(seedZones), questions: seedQuestions, settings: DEFAULT_SETTINGS };
+  }
+}
+
+export const db: Db = load();
+export const save = () => {
+  fs.mkdirSync(path.dirname(FILE), { recursive: true });
+  fs.writeFileSync(FILE, JSON.stringify(db, null, 2));
+};
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+export function cleanZones(x: any): Zone[] | string {
+  if (!Array.isArray(x)) return 'Invalid zones.';
+  const existing = new Map(db.zones.map((z) => [z.id, z.color]));
+  // Colours are never chosen by the admin: kept zones keep theirs, new zones get a random unused firm colour.
+  const used = new Set<string>(x.filter((z) => existing.has(z?.id)).map((z) => existing.get(z.id)!.toLowerCase()));
+  const seen = new Set<string>();
+  const out: Zone[] = [];
+  for (const z of x) {
+    const name = String(z?.name ?? '').trim();
+    if (!name) return 'Every zone needs a name.';
+    if (seen.has(name.toLowerCase())) return `“${name}” is listed twice.`;
+    seen.add(name.toLowerCase());
+    const id = String(z.id || randomUUID());
+    out.push({ id, name, color: existing.get(id) ?? pickColor(used) });
+  }
+  return out;
+}
+
+export function cleanQuestions(x: any): Question[] | string {
+  if (!Array.isArray(x)) return 'Invalid questions.';
+  const out: Question[] = [];
+  for (const [n, item] of x.entries()) {
+    const label = `Question ${n + 1}`;
+    const round = Number(item?.round);
+    if (![2, 3, 4].includes(round)) return `${label}: choose a round.`;
+    const text = String(item.text ?? '').trim();
+    if (!text) return `${label}: write the question text.`;
+    const answer = String(item.answer ?? '').trim();
+    let options: string[] = [];
+    let correct = -1;
+    if (round === 4) {
+      if (!answer) return `${label}: add the answer.`;
+    } else {
+      const raw: string[] = (Array.isArray(item.options) ? item.options : []).map((o: unknown) => String(o).trim());
+      const c = Number(item.correct);
+      options = raw.filter(Boolean);
+      if (options.length < 2 || options.length > 6) return `${label}: add 2 to 6 options.`;
+      if (!Number.isInteger(c) || !raw[c]) return `${label}: mark a filled-in option as correct.`;
+      correct = raw.slice(0, c).filter(Boolean).length;
+    }
+    out.push({
+      id: String(item.id || randomUUID()), round: round as RoundNo, text, options, correct, answer,
+      points: Math.max(0, Math.floor(Number(item.points) || 0)), active: item.active !== false,
+    });
+  }
+  return out;
+}
+
+const FIELDS: [keyof Settings, string, number, number, string][] = [
+  ['round2', 'count', 1, 100, 'Round 2 questions'], ['round2', 'seconds', 5, 120, 'Round 2 seconds per question'],
+  ['round2', 'maxPoints', 1, 100000, 'Round 2 maximum points'], ['round2', 'minPercent', 0, 100, 'Round 2 minimum points (%)'],
+  ['round3', 'tiles', 1, 100, 'Round 3 tiles'], ['round3', 'seconds', 5, 300, 'Round 3 seconds per tile question'],
+  ['round3', 'pointsPerTile', 0, 100000, 'Round 3 default points per tile'],
+  ['round4', 'count', 1, 100, 'Round 4 questions per team'], ['round4', 'seconds', 10, 600, 'Round 4 seconds'],
+  ['round4', 'pointsPerCorrect', 0, 100000, 'Round 4 points per correct answer'],
+  ['audience', 'pointsPerCorrect', 0, 100000, 'Audience points per correct answer'], ['audience', 'leaderboardSize', 1, 500, 'Audience leaderboard size'],
+];
+export function cleanSettings(x: any): Settings | string {
+  const out: any = { round2: {}, round3: {}, round4: {}, audience: {} };
+  for (const [g, k, min, max, label] of FIELDS) {
+    const n = Number(x?.[g]?.[k]);
+    if (!Number.isInteger(n) || n < min || n > max) return `${label} must be a whole number from ${min} to ${max}.`;
+    out[g][k] = n;
+  }
+  return out;
+}
