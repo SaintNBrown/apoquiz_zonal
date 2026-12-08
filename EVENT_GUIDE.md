@@ -29,3 +29,16 @@
 - Reset session returns everyone to their starting points. Use it only to rehearse again.
 - Do a full rehearsal with a few phones before the event.
 - Data (zones, questions, settings) is saved in `data/db.json`. Live sessions are kept in memory, so avoid restarting the server during an event.
+
+## Hosting the website and the server separately (Netlify + a Node host)
+Netlify only serves static files, so the quiz server must run on a Node host (Render, Railway, Fly.io or a VPS).
+1. Deploy this repo to the Node host. Build `npm install && npm run build`, start `npm start`. Set `ADMIN_KEY` and `ALLOWED_ORIGIN` (your Netlify address). `render.yaml` does this on Render.
+2. In Netlify, add the environment variable `VITE_API_URL` = your server address (no trailing slash), then redeploy the site.
+3. Free plans that sleep (such as Render free) will make the first join slow. Use an always-on plan on event day.
+4. Zones and questions live in `data/db.json`. Most hosts wipe local files on redeploy unless you attach a persistent disk and point `DATA_FILE` at it.
+
+## Sessions, participants and results (Admin)
+- **Session type:** when you create a session, choose **Zones** (each zone is a team) or **Participants** (each person competes alone). Participant sessions use the roster in the **Participants** tab and give each person their own participant code. Everything on the phones and the Big screen then says "participant" and never shows zones.
+- **Joining:** on the home page, "Join as a team" lets people choose **As a zone team** or **As a participant**. A code only works with its own type, and the error message says which one to choose.
+- **Results:** open a session under **Sessions, Results** for the accumulated results of every zone or participant (Round 1 offline plus Rounds 2 to 4), plus the full audience results, with CSV downloads. The moderator can also put **Overall standings** on the Big screen from the round results.
+- **Ending a session:** **Sessions, End session** disconnects everyone and closes it. The final results stay in Admin under that session.

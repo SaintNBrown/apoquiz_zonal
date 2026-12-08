@@ -3,7 +3,8 @@ import { useEffect, useMemo, useState } from 'react';
 import { Icon } from './icons';
 import { zone } from './ui';
 import { onReaction, sendReact } from './lib/realtime';
-import type { LeaderRow, PredictBoard, Standing, TileInfo } from '../shared/types';
+import { words } from './config';
+import type { BreakdownRow, LeaderRow, Mode, PredictBoard, Standing, TileInfo } from '../shared/types';
 
 export function useNow(offset: number, every = 200) {
   const [now, setNow] = useState(Date.now());
@@ -59,15 +60,16 @@ export function Bars({ standings, field = 'total', dark }: { standings: Standing
   );
 }
 
-const RULES: Record<number, (r: { questions: number; seconds: number }) => string[]> = {
-  2: (r) => [`${r.questions} questions, ${r.seconds} seconds each`, 'Every team sees each question at the same moment', 'Pick an answer and it locks. Faster correct answers earn more points', 'A wrong answer or no answer earns 0'],
-  3: (r) => [`${r.questions} tiles, each hiding a question`, 'The wheel decides the order the teams play in', `On your turn, choose a tile and answer within ${r.seconds} seconds`, 'A correct answer wins the tile’s points'],
-  4: (r) => [`One team at a time, ${r.seconds} seconds on the clock`, `Up to ${r.questions} questions appear on screen`, 'Shout your answers. The moderator marks each Correct or Skip', 'Skipped questions come back around. No penalty for wrong answers'],
+type W = ReturnType<typeof words>;
+const RULES: Record<number, (r: { questions: number; seconds: number }, w: W) => string[]> = {
+  2: (r, w) => [`${r.questions} questions, ${r.seconds} seconds each`, `Every ${w.t} sees each question at the same moment`, 'Pick an answer and it locks. Faster correct answers earn more points', 'A wrong answer or no answer earns 0'],
+  3: (r, w) => [`${r.questions} tiles, each hiding a question`, `The wheel decides the order the ${w.ts} play in`, `On your turn, choose a tile and answer within ${r.seconds} seconds`, 'A correct answer wins the tile’s points'],
+  4: (r, w) => [`One ${w.t} at a time, ${r.seconds} seconds on the clock`, `Up to ${r.questions} questions appear on screen`, 'Shout your answers. The moderator marks each Correct or Skip', 'Skipped questions come back around. No penalty for wrong answers'],
 };
-export function Rules({ round, rules }: { round: number; rules: { questions: number; seconds: number } }) {
+export function Rules({ round, rules, mode }: { round: number; rules: { questions: number; seconds: number }; mode?: Mode }) {
   return (
     <ol className="steps">
-      {(RULES[round] ?? RULES[2])(rules).map((t, i) => <li key={i}><b>{i + 1}</b><span>{t}</span></li>)}
+      {(RULES[round] ?? RULES[2])(rules, words(mode)).map((t, i) => <li key={i}><b>{i + 1}</b><span>{t}</span></li>)}
     </ol>
   );
 }
@@ -98,7 +100,7 @@ export function SpinBoard({ teams, order, spinAt, offset, size = 340 }: { teams:
   const pt = (a: number, r: number) => `${r * Math.cos((a * Math.PI) / 180)} ${r * Math.sin((a * Math.PI) / 180)}`;
   return (
     <div className="spin">
-      <div className="wheel" style={{ width: size, height: size }}>
+      <div className="wheel" style={{ width: size, maxWidth: '100%', aspectRatio: '1 / 1' }}>
         <i className="pointer" />
         <svg viewBox="-102 -102 204 204" style={{ transform: `rotate(${deg}deg)`, transition: step < 0 ? 'none' : `transform ${SPIN}ms cubic-bezier(.12,.7,.15,1)` }}>
           {teams.map((t, k) => {
@@ -106,7 +108,7 @@ export function SpinBoard({ teams, order, spinAt, offset, size = 340 }: { teams:
             return (
               <g key={t.id}>
                 <path d={`M0 0 L${pt(a0, 98)} A98 98 0 ${sector > 180 ? 1 : 0} 1 ${pt(a1, 98)}Z`} fill={t.color} stroke="#fff" strokeWidth="1.5" />
-                <text transform={`rotate(${mid}) translate(60 0)`} textAnchor="middle" dominantBaseline="middle" fontSize="9" fontWeight="700" fill="#fff">{t.name}</text>
+                <text transform={`rotate(${mid}) translate(60 0)`} textAnchor="middle" dominantBaseline="middle" fontSize={Math.max(3.5, 10.5 * Math.min(1, 9 / n))} fontWeight="700" fill="#fff">{t.name}</text>
               </g>
             );
           })}
@@ -152,8 +154,9 @@ export function ReactionBar() {
   );
 }
 
-/** Audience ranks every team: tap teams in order from 1st place down. */
-export function RankPicker({ teams, onSubmit }: { teams: { id: string; name: string; color: string }[]; onSubmit: (order: string[]) => Promise<string | null> }) {
+/** Audience ranks everyone: tap in order from 1st place down. */
+export function RankPicker({ teams, onSubmit, mode }: { teams: { id: string; name: string; color: string }[]; onSubmit: (order: string[]) => Promise<string | null>; mode?: Mode }) {
+  const w = words(mode);
   const [order, setOrder] = useState<string[]>([]);
   const [state, setState] = useState<{ kind: 'err' | 'ok'; text: string } | null>(null);
   const toggle = (id: string) => { setState(null); setOrder((o) => (o.includes(id) ? o.filter((x) => x !== id) : [...o, id])); };
@@ -163,7 +166,7 @@ export function RankPicker({ teams, onSubmit }: { teams: { id: string; name: str
   }
   return (
     <>
-      <p className="hint">Tap the teams from first place to last. Tap a team again to remove it.</p>
+      <p className="hint">Tap the {w.ts} from first place to last. Tap a {w.t} again to remove it.</p>
       <ol className="rankpick">
         {teams.map((t) => {
           const r = order.indexOf(t.id);
@@ -202,10 +205,31 @@ export function LeaderList({ rows, dark }: { rows: LeaderRow[]; dark?: boolean }
       {rows.map((r, i) => (
         <li key={i} className={r.rank <= 3 ? `top${r.rank}` : ''}>
           <span className="rk-n">{r.rank}</span>
-          <span className="who-l"><strong>{r.name}</strong><small>{r.zone} · ····{r.phone}</small></span>
+          <span className="who-l"><strong>{r.name}</strong><small>{r.zone ? `${r.zone} · ` : ''}····{r.phone}</small></span>
           <b>{r.points}</b>
         </li>
       ))}
     </ol>
+  );
+}
+
+/** Accumulated results: Round 1 (played offline) plus Rounds 2 to 4. */
+export function BreakdownTable({ rows, label, dark, startRank = 1 }: { rows: BreakdownRow[]; label: string; dark?: boolean; startRank?: number }) {
+  let rank = startRank;
+  return (
+    <table className={`btable${dark ? ' on-dark' : ''}`}>
+      <thead><tr><th>#</th><th>{label}</th><th title="Round 1, played offline">R1</th><th>R2</th><th>R3</th><th>R4</th><th>Total</th></tr></thead>
+      <tbody>
+        {rows.map((r, i) => {
+          if (i > 0 && r.total !== rows[i - 1].total) rank = startRank + i;
+          return (
+            <tr key={r.teamId} style={zone(r.color)}>
+              <td className="rk-n">{rank}</td><td className="nm"><span className="zone-dot" />{r.name}</td>
+              <td>{r.start}</td><td>{r.r2}</td><td>{r.r3}</td><td>{r.r4}</td><td className="tot">{r.total}</td>
+            </tr>
+          );
+        })}
+      </tbody>
+    </table>
   );
 }

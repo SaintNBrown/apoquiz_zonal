@@ -3,11 +3,11 @@ import { Link, Navigate } from 'react-router-dom';
 import { QRCodeSVG } from 'qrcode.react';
 import { Brand, zone } from '../ui';
 import { Icon } from '../icons';
-import { Bars, BigCount, Confetti, LeaderList, Options, PredictBoardView, Reactions, Ring, Rules, SpinBoard, TileGrid, useCountdown } from '../game';
+import { Bars, BigCount, BreakdownTable, Confetti, LeaderList, Options, PredictBoardView, Reactions, Ring, Rules, SpinBoard, TileGrid, useCountdown } from '../game';
 import { clearCreds } from '../lib/realtime';
-import { config, roundLabel } from '../config';
+import { config, roundLabel, words } from '../config';
 import { Failure, Teams, useRoom } from './roomShared';
-import type { GameState, LeaderRow, Lobby } from '../../shared/types';
+import type { BreakdownRow, GameState, LeaderRow, Lobby } from '../../shared/types';
 
 /** Shows the leaderboard 20 at a time, rotating automatically so the whole top 100 gets its moment. */
 function LeaderPages({ rows }: { rows: LeaderRow[] }) {
@@ -22,18 +22,32 @@ function LeaderPages({ rows }: { rows: LeaderRow[] }) {
   );
 }
 
+function BreakdownPages({ rows, label }: { rows: BreakdownRow[]; label: string }) {
+  const size = 10, pages = Math.max(1, Math.ceil(rows.length / size));
+  const [p, setP] = useState(0);
+  useEffect(() => { if (pages < 2) return; const t = setInterval(() => setP((x) => (x + 1) % pages), 8000); return () => clearInterval(t); }, [pages]);
+  return (
+    <>
+      <BreakdownTable rows={rows.slice(p * size, p * size + size)} label={label} startRank={p * size + 1} dark />
+      {pages > 1 && <p className="muted-l">Showing {p * size + 1} to {Math.min(rows.length, (p + 1) * size)} of {rows.length}</p>}
+    </>
+  );
+}
+
 function Top({ round, lobby }: { round?: number; lobby: Lobby | null }) {
+  const w = words(lobby?.mode);
   const ready = lobby?.teams.filter((t) => t.connected).length ?? 0;
   return (
     <header className="stage-top">
       <Brand light />
       {!!round && <span className="round-chip">{roundLabel(round)}</span>}
-      <div className="counts"><span><b>{ready}</b> teams</span><span><b>{lobby?.audience ?? 0}</b> audience</span></div>
+      <div className="counts"><span><b>{ready}</b> {w.ts}</span><span><b>{lobby?.audience ?? 0}</b> audience</span></div>
     </header>
   );
 }
 
 function ScreenGame({ game, lobby, offset }: { game: GameState; lobby: Lobby | null; offset: number }) {
+  const w = words(game.mode);
   const left = useCountdown(game.endsAt, offset);
   const teams = game.standings.map((s) => ({ id: s.teamId, name: s.name, color: s.color }));
   const active = teams.find((t) => t.id === game.activeTeamId);
@@ -44,14 +58,14 @@ function ScreenGame({ game, lobby, offset }: { game: GameState; lobby: Lobby | n
 
   switch (game.phase) {
     case 'intro':
-      body = <div className="glass narrow"><span className="eyebrow">How it works</span><h1>{roundLabel(game.round)}</h1><Rules round={game.round} rules={game.rules} /></div>;
+      body = <div className="glass narrow"><span className="eyebrow">How it works</span><h1>{roundLabel(game.round)}</h1><Rules round={game.round} rules={game.rules} mode={game.mode} /></div>;
       break;
     case 'predict':
       body = (
         <>
           <span className="eyebrow">Audience prediction</span>
-          <h1>How does the audience rank the teams?</h1>
-          <p className="muted-l">Every voter ranks all {teams.length} teams. Weighted points show the likely leader. Just for fun.</p>
+          <h1>How does the audience rank the {w.ts}?</h1>
+          <p className="muted-l">Every voter ranks all {teams.length} {w.ts}. Weighted points show the likely leader. Just for fun.</p>
           {game.predict && <PredictBoardView predict={game.predict} teams={teams} />}
           <div className="counts big"><span><b>{game.predict?.votes ?? 0}</b> votes cast</span><span><b>{lobby?.audience ?? 0}</b> audience connected</span></div>
         </>
@@ -70,7 +84,7 @@ function ScreenGame({ game, lobby, offset }: { game: GameState; lobby: Lobby | n
       break;
     }
     case 'spin':
-      body = <><h1>Drawing the team order</h1><SpinBoard teams={teams} order={game.order ?? []} spinAt={game.spinAt ?? 0} offset={offset} size={420} /></>;
+      body = <><h1>Drawing the {w.t} order</h1><SpinBoard teams={teams} order={game.order ?? []} spinAt={game.spinAt ?? 0} offset={offset} size={420} /></>;
       break;
     case 'pick':
       body = <><div className="turn" style={zone(active?.color)}><span className="zone-dot" />{active?.name}<small>choose a tile</small></div><TileGrid tiles={game.tiles ?? []} teams={teams} cols={Math.max(3, Math.ceil(Math.sqrt(game.tiles?.length ?? 9)))} /></>;
@@ -112,7 +126,7 @@ function ScreenGame({ game, lobby, offset }: { game: GameState; lobby: Lobby | n
       mini = true;
       break;
     case 'select':
-      body = <><h1>Next team</h1><div className="tcards">{teams.map((t) => <div key={t.id} className={`tcard ${game.r4?.played.includes(t.id) ? 'bad' : 'good'}`} style={zone(t.color)}><strong>{t.name}</strong><span>{game.r4?.played.includes(t.id) ? 'Played' : 'Ready'}</span></div>)}</div></>;
+      body = <><h1>Next {w.t}</h1><div className="tcards">{teams.map((t) => <div key={t.id} className={`tcard ${game.r4?.played.includes(t.id) ? 'bad' : 'good'}`} style={zone(t.color)}><strong>{t.name}</strong><span>{game.r4?.played.includes(t.id) ? 'Played' : 'Ready'}</span></div>)}</div></>;
       break;
     case 'play':
       body = (
@@ -133,6 +147,15 @@ function ScreenGame({ game, lobby, offset }: { game: GameState; lobby: Lobby | n
         <div className="results-grid">
           <div className="glass"><span className="eyebrow">Round complete</span><h1>{roundLabel(game.round)} results</h1><Bars standings={game.roundStandings} field="round" dark /></div>
           <div className="glass"><span className="eyebrow">Audience</span><h2>Top audience</h2>{!!game.prediction?.total && <p className="muted-l pred">Audience predictions: <b>{Math.round((game.prediction.right / game.prediction.total) * 100)}%</b> ({game.prediction.right} of {game.prediction.total}) picked the round winner. Just for fun.</p>}<ol className="top">{game.topAudience.length ? game.topAudience.map((a) => <li key={a.name}><span>{a.name}</span><b>{a.points}</b></li>) : <li><span>No audience points yet</span></li>}</ol></div>
+        </div>
+      );
+      break;
+    case 'standings':
+      body = (
+        <div className="glass wide">
+          <span className="eyebrow">Accumulated results · Round 1 (offline) plus Rounds 2 to 4</span>
+          <h1>Overall standings</h1>
+          <BreakdownPages rows={game.breakdown ?? []} label={w.T} />
         </div>
       );
       break;
@@ -180,7 +203,7 @@ export function ScreenLobby() {
           </div>
           <div className="qr"><QRCodeSVG value={`${location.origin}/join/audience`} size={190} /><p>Audience: scan to join</p></div>
         </div>
-        {lobby && <div className="lobby-teams"><span className="eyebrow">{config.eventTitle} · {ready} of {lobby.teams.length} teams connected</span><Teams lobby={lobby} onDark /></div>}
+        {lobby && <div className="lobby-teams"><span className="eyebrow">{config.eventTitle} · {ready} of {lobby.teams.length} {words(lobby.mode).ts} connected</span><Teams lobby={lobby} onDark /></div>}
       </main>
       <Reactions />
       <Link className="exit" to="/" onClick={clearCreds}>Exit</Link>

@@ -12,9 +12,9 @@ export function useRoom(role: JoinPayload['role']) {
 export function Failure({ message, to }: { message: string; to: string }) {
   const nav = useNavigate();
   return (
-    <Shell title="Can’t join this session" back={null}>
+    <Shell title={message.startsWith('This session has been ended') ? 'Session ended' : 'Can’t join this session'} back={null}>
       <Alert>{message}</Alert>
-      <button className="btn" onClick={() => { clearCreds(); nav(to); }}>Try again</button>
+      <button className="btn" onClick={() => { clearCreds(); nav(message.startsWith('This session has been ended') ? '/' : to); }}>{message.startsWith('This session has been ended') ? 'Back to home' : 'Try again'}</button>
     </Shell>
   );
 }

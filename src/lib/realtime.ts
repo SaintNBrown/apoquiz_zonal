@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
-import { io } from 'socket.io-client';
+import { connect } from './base';
 import type { Ack, GameState, JoinAck, JoinPayload, Lobby, TeamInfo } from '../../shared/types';
 
-const socket = io({ autoConnect: false });
+const socket = connect({ autoConnect: false });
 const KEY = 'zq.creds';
 
 export const saveCreds = (p: JoinPayload) => sessionStorage.setItem(KEY, JSON.stringify(p));
@@ -17,7 +17,7 @@ export const clearCreds = () => sessionStorage.removeItem(KEY);
 /** Validates credentials on a throwaway connection so forms can show errors in place. */
 export function tryJoin(payload: JoinPayload): Promise<JoinAck> {
   return new Promise((resolve) => {
-    const probe = io({ forceNew: true, timeout: 5000 });
+    const probe = connect({ forceNew: true, timeout: 5000 });
     const done = (a: JoinAck) => { probe.disconnect(); resolve(a); };
     probe.on('connect', () => probe.emit('join', payload, done));
     probe.on('connect_error', () => done({ ok: false, error: 'Cannot reach the quiz server. Check your connection.' }));
@@ -55,11 +55,13 @@ export function useRealtime(payload: JoinPayload | null) {
     const onGame = (g: GameState) => { setGame(g); setOffset(g.serverNow - Date.now()); };
     const onMod = (m: { correct: string | null }) => setCorrect(m.correct);
     const onMe = (m: { points: number }) => setMe(m.points);
+    const onEnded = () => { socket.disconnect(); clearCreds(); setError('This session has been ended by the admin. Thank you for taking part!'); setStatus('error'); };
     const onDown = () => setStatus('offline');
     socket.on('connect', join);
     socket.on('lobby', onLobby);
     socket.on('game', onGame);
     socket.on('modinfo', onMod);
+    socket.on('ended', onEnded);
     socket.on('me', onMe);
     socket.on('disconnect', onDown);
     socket.connect();
@@ -68,6 +70,7 @@ export function useRealtime(payload: JoinPayload | null) {
       socket.off('lobby', onLobby);
       socket.off('game', onGame);
       socket.off('modinfo', onMod);
+      socket.off('ended', onEnded);
       socket.off('me', onMe);
       socket.off('disconnect', onDown);
       socket.disconnect();

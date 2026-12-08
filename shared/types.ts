@@ -1,14 +1,17 @@
+/** A session is either zone based (teams are zones) or participant based (teams are individuals). */
+export type Mode = 'zones' | 'participants';
 export interface Zone { id: string; name: string; color: string }
+export interface Participant { id: string; name: string; color: string }
 export interface TeamInfo { id: string; zoneId: string; name: string; color: string; connected: boolean }
-export interface Lobby { code: string; teams: TeamInfo[]; audience: number }
+export interface Lobby { code: string; mode: Mode; teams: TeamInfo[]; audience: number }
 
 export type JoinPayload =
-  | { role: 'team'; joinCode: string }
+  | { role: 'team'; joinCode: string; mode?: Mode }
   | { role: 'moderator'; code: string; pin: string }
   | { role: 'screen'; code: string }
   | { role: 'audience'; code: string; fullName: string; zoneId: string; phone: string; dob: string };
 
-export type JoinAck = { ok: true; lobby: Lobby; team?: TeamInfo } | { ok: false; error: string };
+export type JoinAck = { ok: true; lobby: Lobby; team?: TeamInfo } | { ok: false; error: string; field?: string };
 export type Ack = { ok: true } | { ok: false; error: string };
 
 /** Round 1 was played offline. The system runs Rounds 2 to 4. */
@@ -17,7 +20,8 @@ export type RoundNo = 2 | 3 | 4;
 export interface CreatedSession {
   code: string;
   pin: string;
-  teams: { zoneId: string; name: string; joinCode: string; startPoints: number }[];
+  mode: Mode;
+  teams: { refId: string; name: string; joinCode: string; startPoints: number }[];
 }
 
 /** Round 2 = timed multiple choice, 3 = tile blitz (each tile holds a question), 4 = spoken answers. */
@@ -38,9 +42,9 @@ export interface Settings {
   round4: { count: number; seconds: number; pointsPerCorrect: number };
   audience: { pointsPerCorrect: number; leaderboardSize: number };
 }
-export interface AdminData { zones: Zone[]; questions: Question[]; settings: Settings }
+export interface AdminData { zones: Zone[]; participants: Participant[]; questions: Question[]; settings: Settings }
 
-export type Phase = 'lobby' | 'intro' | 'spin' | 'pick' | 'question' | 'reveal' | 'select' | 'play' | 'between' | 'results' | 'final' | 'predict' | 'leaderboard';
+export type Phase = 'lobby' | 'intro' | 'spin' | 'pick' | 'question' | 'reveal' | 'select' | 'play' | 'between' | 'results' | 'final' | 'predict' | 'leaderboard' | 'standings';
 export interface PublicQuestion { id: string; text: string; options: string[] }
 export interface Standing { teamId: string; name: string; color: string; total: number; round: number; last: number }
 export interface RevealInfo {
@@ -52,7 +56,18 @@ export interface TileInfo { n: number; takenBy?: string; correct?: boolean }
 export interface R4Info { teamId?: string; question?: string; remaining: number; correct: number; skipped: number; played: string[] }
 export interface PredictBoard { votes: number; board: { teamId: string; points: number; counts: number[] }[] }
 export interface LeaderRow { rank: number; name: string; zone: string; phone: string; points: number }
+/** One row of the accumulated results: Round 1 (played offline) plus Rounds 2 to 4. */
+export interface BreakdownRow { teamId: string; name: string; color: string; start: number; r2: number; r3: number; r4: number; total: number }
+export interface SessionSummary { code: string; mode: Mode; status: 'active' | 'ended'; createdAt: number; endedAt?: number; round: number; phase: string; entries: number; connected: number; audience: number }
+export interface SessionDetail extends SessionSummary {
+  pin?: string;
+  joinCodes?: { name: string; joinCode: string }[];
+  results: BreakdownRow[];
+  audienceRows: { name: string; zone: string; phone: string; points: number }[];
+}
 export interface GameState {
+  mode: Mode;
+  breakdown?: BreakdownRow[];
   predict?: PredictBoard;
   prediction?: { right: number; total: number };
   leaderboard?: LeaderRow[];

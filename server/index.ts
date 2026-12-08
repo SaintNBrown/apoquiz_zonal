@@ -3,8 +3,9 @@ import http from 'http';
 import fs from 'fs';
 import path from 'path';
 import { Server, type Socket } from 'socket.io';
-import { cleanQuestions, cleanSettings, cleanZones, db, save } from './db';
-import type { Ack, CreatedSession, GameState, JoinAck, JoinPayload, Lobby, Phase, Question, RevealInfo, RoundNo, TeamInfo } from '../shared/types';
+import { cleanParticipants, cleanQuestions, cleanSettings, cleanZones, db, save } from './db';
+import { validateAudience } from '../shared/validate';
+import type { Ack, BreakdownRow, CreatedSession, Mode, SessionDetail, SessionSummary, GameState, JoinAck, JoinPayload, Lobby, Phase, Question, RevealInfo, RoundNo, TeamInfo } from '../shared/types';
 
 const ADMIN_KEY = process.env.ADMIN_KEY ?? 'admin';
 const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -24,8 +25,9 @@ interface Game {
   r4Team?: string; r4Queue: Question[]; r4Correct: number; r4Skipped: number; r4Played: string[];
   done: number[];
 }
-interface Session { reactBuf: string[]; reactTimer?: NodeJS.Timeout; emitTimer?: NodeJS.Timeout; code: string; pin: string; teams: Team[]; audience: Map<string, Aud>; game: Game; roundLog: Map<number, Map<string, number>> }
+interface Session { mode: Mode; createdAt: number; reactBuf: string[]; reactTimer?: NodeJS.Timeout; emitTimer?: NodeJS.Timeout; code: string; pin: string; teams: Team[]; audience: Map<string, Aud>; game: Game; roundLog: Map<number, Map<string, number>> }
 
+const who = (s: Session) => (s.mode === 'participants' ? 'participant' : 'team');
 const newGame = (done: number[] = []): Game => ({
   predictions: new Map(),
   round: 0, phase: 'lobby', i: -1, endsAt: 0, seconds: 0, qs: [], teamAns: new Map(), audAns: new Map(), last: new Map(), roundPts: new Map(),
@@ -38,7 +40,7 @@ const screenRoom = (code: string) => `s:${code}:screen`;
 const EMOJI = ['👏', '🔥', '❤️', '😂', '🚀', '⭐', '💯', '😮', '🙏'];
 
 const lobbyOf = (s: Session): Lobby => ({
-  code: s.code,
+  code: s.code, mode: s.mode,
   audience: [...s.audience.values()].filter((a) => a.sockets.size > 0).length,
   teams: s.teams.map((t) => ({ id: t.id, zoneId: t.zoneId, name: t.name, color: t.color, connected: t.sockets.size > 0 })),
 });
@@ -59,6 +61,31 @@ function rulesFor(r: number) {
   if (r === 3) return { questions: Math.min(st.round3.tiles, avail(3)), seconds: st.round3.seconds };
   if (r === 4) return { questions: Math.min(st.round4.count, avail(4)), seconds: st.round4.seconds };
   return { questions: Math.min(st.round2.count, avail(2)), seconds: st.round2.seconds };
+}
+
+function breakdownOf(s: Session): BreakdownRow[] {
+  const r = (n: number, id: string) => s.roundLog.get(n)?.get(id) ?? 0;
+  return s.teams
+    .map((t) => ({ teamId: t.id, name: t.name, color: t.color, start: t.start, r2: r(2, t.id), r3: r(3, t.id), r4: r(4, t.id), total: t.total }))
+    .sort((a, b) => b.total - a.total);
+}
+
+function summaryOf(s: Session): SessionSummary {
+  return {
+    code: s.code, mode: s.mode, status: 'active', createdAt: s.createdAt, round: s.game.round, phase: s.game.phase,
+    entries: s.teams.length, connected: s.teams.filter((t) => t.sockets.size > 0).length,
+    audience: [...s.audience.values()].filter((a) => a.sockets.size > 0).length,
+  };
+}
+
+function detailOf(s: Session, includePrivate: boolean): SessionDetail {
+  return {
+    ...summaryOf(s),
+    ...(includePrivate ? { pin: s.pin, joinCodes: s.teams.map((t) => ({ name: t.name, joinCode: t.joinCode })) } : {}),
+    results: breakdownOf(s),
+    audienceRows: [...s.audience.values()].sort((a, b) => b.points - a.points)
+      .map((a) => ({ name: a.fullName, zone: s.mode === 'zones' ? db.zones.find((z) => z.id === a.zoneId)?.name ?? '' : '', phone: a.phone, points: a.points })),
+  };
 }
 
 function stateOf(s: Session): GameState {
@@ -87,7 +114,8 @@ function stateOf(s: Session): GameState {
     });
   })() : undefined;
   return {
-    predict, leaderboard,
+    predict, leaderboard, mode: s.mode,
+    breakdown: g.phase === 'standings' || g.phase === 'final' ? breakdownOf(s) : undefined,
     prediction: g.phase === 'results' || g.phase === 'leaderboard' ? { right: preds.filter((r) => winners.includes(r[0])).length, total: preds.length } : undefined,
     phase: g.phase, round: g.round,
     index: g.round === 2 ? g.i : g.round === 3 ? g.turn : g.r4Played.length,
@@ -107,13 +135,22 @@ function stateOf(s: Session): GameState {
   };
 }
 
+const ORIGIN = process.env.ALLOWED_ORIGIN ?? '*'; // set to your website address, for example https://apoquiz-zonal.netlify.app
 const app = express();
+app.use((req, res, next) => {
+  res.setHeader('Access-Control-Allow-Origin', ORIGIN);
+  res.setHeader('Access-Control-Allow-Headers', 'content-type, x-admin-key');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, OPTIONS');
+  if (req.method === 'OPTIONS') return void res.sendStatus(204);
+  next();
+});
+app.get('/healthz', (_req, res) => res.send('ok'));
 app.use(express.json());
 const admin = (req: Request, res: Response, next: NextFunction) =>
   req.header('x-admin-key') === ADMIN_KEY ? next() : res.status(401).json({ error: 'Wrong admin key.' });
 
 app.get('/api/zones', (_req, res) => res.json(db.zones));
-app.get('/api/admin/data', admin, (_req, res) => res.json(db));
+app.get('/api/admin/data', admin, (_req, res) => res.json({ zones: db.zones, participants: db.participants, questions: db.questions, settings: db.settings }));
 app.put('/api/admin/zones', admin, (req, res) => {
   const r = cleanZones(req.body);
   if (typeof r === 'string') return res.status(400).json({ error: r });
@@ -129,19 +166,57 @@ app.put('/api/admin/settings', admin, (req, res) => {
   if (typeof r === 'string') return res.status(400).json({ error: r });
   db.settings = r; save(); res.json(r);
 });
+app.put('/api/admin/participants', admin, (req, res) => {
+  const r = cleanParticipants(req.body);
+  if (typeof r === 'string') return res.status(400).json({ error: r });
+  db.participants = r; save(); res.json(r);
+});
 app.post('/api/sessions', admin, (req, res) => {
-  const picks: { zoneId: string; startPoints: number }[] = Array.isArray(req.body?.teams) ? req.body.teams : [];
-  const chosen = picks.map((p) => ({ z: db.zones.find((z) => z.id === p.zoneId), start: Math.max(0, Math.floor(Number(p.startPoints) || 0)) })).filter((x) => x.z);
-  if (chosen.length < 2) return res.status(400).json({ error: 'Pick at least two zones.' });
+  const mode: Mode = req.body?.mode === 'participants' ? 'participants' : 'zones';
+  const picks: { refId: string; startPoints: number }[] = Array.isArray(req.body?.teams) ? req.body.teams : [];
+  const source: { id: string; name: string; color: string }[] = mode === 'zones' ? db.zones : db.participants;
+  const chosen = picks.map((p) => ({ z: source.find((z) => z.id === p.refId), start: Math.max(0, Math.floor(Number(p.startPoints) || 0)) })).filter((x) => x.z);
+  if (chosen.length < 2) return res.status(400).json({ error: mode === 'zones' ? 'Pick at least two zones.' : 'Pick at least two participants.' });
   let code = rand(6);
   while (sessions.has(code)) code = rand(6);
   const session: Session = {
-    code, pin: digits(4), audience: new Map(), game: newGame(), roundLog: new Map(), reactBuf: [],
-    teams: chosen.map(({ z, start }) => ({ id: `${code}-${z!.id}`, zoneId: z!.id, name: z!.name, color: z!.color, connected: false, joinCode: rand(8), sockets: new Set(), total: start, start })),
+    code, mode, createdAt: Date.now(), pin: digits(4), audience: new Map(), game: newGame(), roundLog: new Map(), reactBuf: [],
+    teams: chosen.map(({ z, start }) => ({ id: `${code}-${z!.id}`, zoneId: mode === 'zones' ? z!.id : '', name: z!.name, color: z!.color, connected: false, joinCode: rand(8), sockets: new Set(), total: start, start })),
   };
   sessions.set(code, session);
-  const body: CreatedSession = { code, pin: session.pin, teams: session.teams.map((t) => ({ zoneId: t.zoneId, name: t.name, joinCode: t.joinCode, startPoints: t.start })) };
+  const body: CreatedSession = { code, pin: session.pin, mode, teams: chosen.map(({ z, start }, i) => ({ refId: z!.id, name: z!.name, joinCode: session.teams[i].joinCode, startPoints: start })) };
   res.json(body);
+});
+
+// Public: lets the audience form know whether a session is zone based or participant based.
+app.get('/api/session/:code', (req, res) => {
+  const s = sessions.get(String(req.params.code).toUpperCase());
+  return s ? res.json({ mode: s.mode }) : res.status(404).json({ error: 'Session code not found. Check the code on the big screen.' });
+});
+
+app.get('/api/admin/sessions', admin, (_req, res) => {
+  const active = [...sessions.values()].map(summaryOf);
+  const ended = db.archive.map(({ results: _r, audienceRows: _a, pin: _p, joinCodes: _j, ...sum }) => sum);
+  res.json([...active, ...ended].sort((a, b) => b.createdAt - a.createdAt));
+});
+app.get('/api/admin/sessions/:code', admin, (req, res) => {
+  const code = String(req.params.code).toUpperCase();
+  const live = sessions.get(code);
+  if (live) return res.json(detailOf(live, true));
+  const old = db.archive.find((d) => d.code === code);
+  return old ? res.json(old) : res.status(404).json({ error: 'Session not found.' });
+});
+app.delete('/api/admin/sessions/:code', admin, (req, res) => {
+  const s = sessions.get(String(req.params.code).toUpperCase());
+  if (!s) return res.status(404).json({ error: 'That session is not active. It may already have ended.' });
+  clearTimeout(s.game.timer);
+  const detail: SessionDetail = { ...detailOf(s, false), status: 'ended', endedAt: Date.now() };
+  db.archive = [detail, ...db.archive].slice(0, 50); // final results stay available in Admin
+  save();
+  io.to(room(s.code)).emit('ended');
+  setTimeout(() => io.in(room(s.code)).disconnectSockets(true), 400);
+  sessions.delete(s.code);
+  res.json(detail);
 });
 
 // In production the same server hosts the built site (npm run build, then npm start).
@@ -152,7 +227,7 @@ if (fs.existsSync(dist)) {
 }
 
 const server = http.createServer(app);
-const io = new Server(server);
+const io = new Server(server, { cors: { origin: ORIGIN === '*' ? true : ORIGIN } });
 const broadcast = (s: Session) => io.to(room(s.code)).emit('lobby', lobbyOf(s));
 
 function emitGame(s: Session) {
@@ -274,8 +349,8 @@ function pickTile(s: Session, n: number): string | null {
 function r4Start(s: Session, teamId: string): string | null {
   const g = s.game;
   if (g.round !== 4 || g.phase !== 'select') return 'Not available right now.';
-  if (!s.teams.some((t) => t.id === teamId)) return 'Unknown team.';
-  if (g.r4Played.includes(teamId)) return 'That team has already played.';
+  if (!s.teams.some((t) => t.id === teamId)) return `Unknown ${who(s)}.`;
+  if (g.r4Played.includes(teamId)) return `That ${who(s)} has already played.`;
   const pool = db.questions.filter((q) => q.round === 4 && q.active);
   const n = db.settings.round4.count;
   let slice = pool.slice(g.r4Played.length * n, g.r4Played.length * n + n);
@@ -303,9 +378,9 @@ function advance(s: Session): string | null {
     else { g.phase = g.round === 3 ? 'spin' : 'select'; emitGame(s); }
     return null;
   }
-  if (g.phase === 'leaderboard') { g.phase = 'results'; emitGame(s); return null; }
+  if (g.phase === 'leaderboard' || g.phase === 'standings') { g.phase = 'results'; emitGame(s); return null; }
   if (g.phase === 'spin') {
-    if (!g.order.length) return 'Draw the team order first.';
+    if (!g.order.length) return `Draw the ${who(s)} order first.`;
     g.turn = 0; g.phase = 'pick'; emitGame(s);
     return null;
   }
@@ -328,12 +403,16 @@ io.on('connection', (socket: Socket) => {
   let bound: { s: Session; role: JoinPayload['role']; team?: Team; audKey?: string } | null = null;
 
   socket.on('join', (p: JoinPayload, ack: (a: JoinAck) => void) => {
-    const fail = (error: string) => ack({ ok: false, error });
+    const fail = (error: string, field?: string) => ack({ ok: false, error, field });
     if (!p || typeof p !== 'object') return fail('Invalid request.');
 
     if (p.role === 'team') {
-      const hit = findByJoinCode(String(p.joinCode ?? '').trim().toUpperCase());
-      if (!hit) return fail('That team code does not match any session.');
+      const raw = String(p.joinCode ?? '').trim().toUpperCase();
+      if (raw.length !== 8) return fail(raw ? `The code has 8 characters. You entered ${raw.length}.` : 'Enter the 8-character code you were given.', 'joinCode');
+      const hit = findByJoinCode(raw);
+      if (!hit) return fail('That code doesn’t match any session. Check the code with your organiser and try again.', 'joinCode');
+      if (p.mode && p.mode !== hit.s.mode)
+        return fail(`That code belongs to a ${hit.s.mode === 'zones' ? 'zone team' : 'participant'} session. Go back and choose “${hit.s.mode === 'zones' ? 'As a zone team' : 'As a participant'}” instead.`, 'joinCode');
       hit.team.sockets.add(socket.id);
       bound = { s: hit.s, role: 'team', team: hit.team };
       socket.join(room(hit.s.code));
@@ -343,21 +422,23 @@ io.on('connection', (socket: Socket) => {
       return void socket.emit('game', stateOf(hit.s));
     }
 
-    const s = sessions.get(String((p as { code?: string }).code ?? '').trim().toUpperCase());
-    if (!s) return fail('Session code not found. Check the code on the big screen.');
+    const rawCode = String((p as { code?: string }).code ?? '').trim().toUpperCase();
+    if (rawCode.length !== 6) return fail(rawCode ? `The session code has 6 characters. You entered ${rawCode.length}.` : 'Enter the 6-character session code shown on the big screen.', 'code');
+    const s = sessions.get(rawCode);
+    if (!s) return fail(`Session code “${rawCode}” was not found. Check the code on the big screen.`, 'code');
 
     if (p.role === 'moderator') {
-      if (p.pin !== s.pin) return fail('Wrong moderator PIN.');
+      if (!/^\d{4}$/.test(String(p.pin ?? ''))) return fail('The moderator PIN is 4 digits.', 'pin');
+      if (p.pin !== s.pin) return fail('That moderator PIN is wrong. Check it with the admin.', 'pin');
       socket.join(modRoom(s.code));
     } else if (p.role === 'audience') {
-      const name = String(p.fullName ?? '').trim();
-      if (name.split(/\s+/).length < 2) return fail('Enter your first and last name.');
-      if (!db.zones.some((z) => z.id === p.zoneId)) return fail('Choose your zone.');
-      const phone = String(p.phone ?? '').replace(/\s/g, '');
-      if (!/^\+?\d{10,14}$/.test(phone)) return fail('Enter a valid phone number.');
-      if (!p.dob) return fail('Enter your date of birth.');
+      const errs = validateAudience({ code: s.code, fullName: String(p.fullName ?? ''), zoneId: String(p.zoneId ?? ''), phone: String(p.phone ?? ''), dob: String(p.dob ?? '') }, s.mode);
+      if (errs.length) return fail(errs[0].message, errs[0].field);
+      if (s.mode === 'zones' && !db.zones.some((z) => z.id === p.zoneId)) return fail('Choose your zone from the list.', 'zoneId');
+      const name = String(p.fullName).trim().replace(/\s+/g, ' ');
+      const phone = String(p.phone).replace(/[\s-]/g, '');
       const audKey = phone.replace(/\D/g, '');
-      const a = s.audience.get(audKey) ?? { fullName: name, zoneId: p.zoneId, phone, dob: p.dob, sockets: new Set<string>(), points: 0 };
+      const a = s.audience.get(audKey) ?? { fullName: name, zoneId: s.mode === 'zones' ? p.zoneId : '', phone, dob: p.dob, sockets: new Set<string>(), points: 0 };
       a.sockets.add(socket.id);
       s.audience.set(audKey, a);
       bound = { s, role: 'audience', audKey };
@@ -383,8 +464,8 @@ io.on('connection', (socket: Socket) => {
     if (g.phase !== 'question' || !q || Date.now() > g.endsAt) return ack({ ok: false, error: 'Time is up for this question.' });
     if (!Number.isInteger(choice) || choice < 0 || choice >= q.options.length) return ack({ ok: false, error: 'Invalid option.' });
     if (team) {
-      if (g.round === 3 && team.id !== activeTeam(g)) return ack({ ok: false, error: 'It’s not your team’s turn.' });
-      if (g.teamAns.has(team.id)) return ack({ ok: false, error: 'Your team has already answered.' });
+      if (g.round === 3 && team.id !== activeTeam(g)) return ack({ ok: false, error: `It’s not your ${who(s)}’s turn.` });
+      if (g.teamAns.has(team.id)) return ack({ ok: false, error: `Your ${who(s)} has already answered.` });
       g.teamAns.set(team.id, { choice, at: Date.now() });
       ack({ ok: true });
       const stamp = g.endsAt;
@@ -397,7 +478,7 @@ io.on('connection', (socket: Socket) => {
       g.audAns.set(audKey, choice);
       return ack({ ok: true });
     }
-    ack({ ok: false, error: 'Only teams and the audience can answer.' });
+    ack({ ok: false, error: `Only ${who(s)}s and the audience can answer.` });
   });
 
   socket.on('predict', (order: string[], ack: (a: Ack) => void) => {
@@ -423,7 +504,7 @@ io.on('connection', (socket: Socket) => {
   socket.on('pick', (n: number, ack: (a: Ack) => void) => {
     if (!bound?.team) return ack({ ok: false, error: 'Only teams can pick tiles.' });
     const g = bound.s.game;
-    if (activeTeam(g) !== bound.team.id) return ack({ ok: false, error: 'It’s not your team’s turn.' });
+    if (activeTeam(g) !== bound.team.id) return ack({ ok: false, error: `It’s not your ${who(bound.s)}’s turn.` });
     const err = pickTile(bound.s, Number(n));
     ack(err ? { ok: false, error: err } : { ok: true });
   });
@@ -452,6 +533,7 @@ io.on('connection', (socket: Socket) => {
     else if (cmd === 'endPlay' && g.phase === 'play') r4End(s);
     else if (cmd === 'predict' && g.phase === 'intro') { g.phase = 'predict'; emitGame(s); }
     else if (cmd === 'closePredict' && g.phase === 'predict') { g.phase = 'intro'; emitGame(s); }
+    else if (cmd === 'standings' && g.phase === 'results') { g.phase = 'standings'; emitGame(s); }
     else if (cmd === 'leaderboard' && g.phase === 'results') { g.phase = 'leaderboard'; emitGame(s); }
     else if (cmd === 'final' && g.phase === 'results') { g.phase = 'final'; emitGame(s); }
     else if (cmd === 'reset') {

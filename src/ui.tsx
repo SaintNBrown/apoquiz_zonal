@@ -43,12 +43,12 @@ export function Shell({ title, hint, back = '/', wide, children }: { title: stri
   );
 }
 
-export function Field({ label, note, children }: { label: string; note?: string; children: ReactNode }) {
+export function Field({ label, note, error, children }: { label: string; note?: string; error?: string; children: ReactNode }) {
   return (
-    <label className="field">
+    <label className={`field${error ? ' invalid' : ''}`}>
       <span>{label}</span>
       {children}
-      {note && <small>{note}</small>}
+      {error ? <small className="field-error" role="alert">{error}</small> : note && <small>{note}</small>}
     </label>
   );
 }

@@ -2,11 +2,11 @@ import fs from 'fs';
 import path from 'path';
 import { randomUUID } from 'crypto';
 import { zones as seedZones } from '../src/zones.tsx';
-import type { Question, RoundNo, Settings, Zone } from '../shared/types';
+import type { Participant, Question, RoundNo, SessionDetail, Settings, Zone } from '../shared/types';
 
 /** Firm, saturated colours that all read clearly with white text. */
 export const PALETTE = ['#2563EB', '#EA580C', '#16A34A', '#7C3AED', '#DB2777', '#0891B2', '#B45309', '#DC2626', '#0D9488', '#4F46E5', '#9333EA', '#0284C7', '#65A30D', '#C2410C', '#BE185D', '#1D4ED8'];
-function pickColor(used: Set<string>) {
+export function pickColor(used: Set<string>) {
   const free = PALETTE.filter((c) => !used.has(c.toLowerCase()));
   const pool = free.length ? free : PALETTE;
   const c = pool[Math.floor(Math.random() * pool.length)];
@@ -18,7 +18,7 @@ function withColors(list: { id: string; name: string }[]): Zone[] {
   return list.map((z) => ({ id: z.id, name: z.name, color: pickColor(used) }));
 }
 
-export interface Db { zones: Zone[]; questions: Question[]; settings: Settings }
+export interface Db { zones: Zone[]; participants: Participant[]; questions: Question[]; settings: Settings; archive: SessionDetail[] }
 
 export const DEFAULT_SETTINGS: Settings = {
   round2: { count: 20, seconds: 15, maxPoints: 1000, minPercent: 30 },
@@ -50,6 +50,8 @@ function load(): Db {
     const st = d.settings ?? {};
     return {
       zones: d.zones ?? withColors(seedZones),
+      participants: d.participants ?? [],
+      archive: d.archive ?? [],
       // Round 1 now happens offline, so older "round 1" questions become Round 2.
       questions: (d.questions ?? seedQuestions).map((x: Omit<Question, "round"> & { round: number }) => ({ ...x, round: x.round === 1 ? 2 : x.round })),
       settings: {
@@ -60,7 +62,7 @@ function load(): Db {
       },
     };
   } catch {
-    return { zones: withColors(seedZones), questions: seedQuestions, settings: DEFAULT_SETTINGS };
+    return { zones: withColors(seedZones), participants: [], archive: [], questions: seedQuestions, settings: DEFAULT_SETTINGS };
   }
 }
 
@@ -84,6 +86,24 @@ export function cleanZones(x: any): Zone[] | string {
     if (seen.has(name.toLowerCase())) return `“${name}” is listed twice.`;
     seen.add(name.toLowerCase());
     const id = String(z.id || randomUUID());
+    out.push({ id, name, color: existing.get(id) ?? pickColor(used) });
+  }
+  return out;
+}
+
+export function cleanParticipants(x: any): Participant[] | string {
+  if (!Array.isArray(x)) return 'Invalid participants.';
+  const existing = new Map(db.participants.map((p) => [p.id, p.color]));
+  const used = new Set<string>(x.filter((p) => existing.has(p?.id)).map((p) => existing.get(p.id)!.toLowerCase()));
+  const seen = new Set<string>();
+  const out: Participant[] = [];
+  for (const p of x) {
+    const name = String(p?.name ?? '').trim().replace(/\s+/g, ' ');
+    if (!name) return 'Every participant needs a name. Fill in or remove the empty rows.';
+    if (name.length > 60) return `“${name.slice(0, 20)}…” is too long (60 characters at most).`;
+    if (seen.has(name.toLowerCase())) return `“${name}” is listed twice. Participant names must be unique.`;
+    seen.add(name.toLowerCase());
+    const id = String(p.id || randomUUID());
     out.push({ id, name, color: existing.get(id) ?? pickColor(used) });
   }
   return out;

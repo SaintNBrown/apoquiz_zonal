@@ -1,0 +1,12 @@
+services:
+  - type: web
+    name: apoquiz-server
+    runtime: node
+    buildCommand: npm install && npm run build
+    startCommand: npm start
+    healthCheckPath: /healthz
+    envVars:
+      - key: ADMIN_KEY
+        sync: false
+      - key: ALLOWED_ORIGIN
+        value: https://apoquiz-zonal.netlify.app

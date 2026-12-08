@@ -10,7 +10,8 @@ export default function App() {
   return (
     <Routes>
       <Route path="/" element={<Landing />} />
-      <Route path="/join/team" element={<JoinTeam />} />
+      <Route path="/join/team" element={<JoinTeam mode="zones" />} />
+      <Route path="/join/participant" element={<JoinTeam mode="participants" />} />
       <Route path="/join/moderator" element={<JoinModerator />} />
       <Route path="/join/audience" element={<JoinAudience />} />
       <Route path="/join/screen" element={<JoinScreen />} />

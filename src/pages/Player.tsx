@@ -4,7 +4,7 @@ import { Alert, zone } from '../ui';
 import { Icon } from '../icons';
 import { Bars, Options, Ring, Rules, SpinBoard, TileGrid, useCountdown, BigCount, Confetti, RankPicker, ReactionBar, LeaderList } from '../game';
 import { sendAnswer, sendPick, sendPredict } from '../lib/realtime';
-import { roundLabel } from '../config';
+import { roundLabel, words } from '../config';
 import { Failure, PlayerFrame, Teams, useRoom } from './roomShared';
 import type { GameState, Lobby, TeamInfo } from '../../shared/types';
 
@@ -18,6 +18,7 @@ function Player({ game, lobby, offset, team }: { game: GameState; lobby: Lobby |
   const active = teams.find((t) => t.id === game.activeTeamId);
   const myTurn = !!team && team.id === game.activeTeamId;
   const canAnswer = !team || game.round !== 3 || myTurn;
+  const w = words(game.mode);
 
   async function choose(c: number) {
     if (chosen !== null || left <= 0 || !canAnswer) return;
@@ -32,11 +33,11 @@ function Player({ game, lobby, offset, team }: { game: GameState; lobby: Lobby |
     case 'lobby':
       return <><h1>You’re in</h1><p className="hint waiting"><i className="pulse" />Waiting for the moderator to start the next round.</p>{lobby && <Teams lobby={lobby} />}</>;
     case 'intro':
-      return <><h1>{roundLabel(game.round)}</h1><Rules round={game.round} rules={game.rules} /></>;
+      return <><h1>{roundLabel(game.round)}</h1><Rules round={game.round} rules={game.rules} mode={game.mode} /></>;
     case 'predict':
       return team
-        ? <><h1>The audience is predicting</h1><p className="hint waiting"><i className="pulse" />Fans are ranking the teams. Round {game.round} starts soon.</p></>
-        : <><h1>Who will win Round {game.round}?</h1><RankPicker teams={teams} onSubmit={async (o) => { const a = await sendPredict(o); return a.ok ? null : a.error; }} /></>;
+        ? <><h1>The audience is predicting</h1><p className="hint waiting"><i className="pulse" />Fans are ranking the {w.ts}. Round {game.round} starts soon.</p></>
+        : <><h1>Who will win Round {game.round}?</h1><RankPicker mode={game.mode} teams={teams} onSubmit={async (o) => { const a = await sendPredict(o); return a.ok ? null : a.error; }} /></>;
     case 'leaderboard':
       return <><h1>Audience leaderboard</h1><LeaderList rows={(game.leaderboard ?? []).slice(0, 10)} /></>;
     case 'spin':
@@ -79,11 +80,11 @@ function Player({ game, lobby, offset, team }: { game: GameState; lobby: Lobby |
     }
     case 'select':
     case 'between':
-      return <><h1>{game.phase === 'select' ? 'Next team coming up' : `${teams.find((t) => t.id === game.r4?.teamId)?.name} finished`}</h1><p className="hint waiting"><i className="pulse" />Waiting for the moderator.</p></>;
+      return <><h1>{game.phase === 'select' ? `Next ${w.t} coming up` : `${teams.find((t) => t.id === game.r4?.teamId)?.name} finished`}</h1><p className="hint waiting"><i className="pulse" />Waiting for the moderator.</p></>;
     case 'play':
       return (
         <>
-          <h1 style={zone(active?.color)}>{team?.id === game.activeTeamId ? 'Your team is on the clock' : `${active?.name} is on the clock`}</h1>
+          <h1 style={zone(active?.color)}>{team?.id === game.activeTeamId ? `Your ${w.t} is on the clock` : `${active?.name} is on the clock`}</h1>
           <BigCount left={left} />
           <p className="hint">{team?.id === game.activeTeamId ? 'Shout your answers out loud. The moderator is listening.' : 'Answers are spoken out loud this round. Watch the big screen.'}</p>
         </>
