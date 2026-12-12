@@ -42,18 +42,18 @@ export function ModeratorRoom() {
             {g.phase === 'results' && <><Btn a="final">Show the champion</Btn><Btn a="standings" kind="ghost">Show overall standings</Btn><Btn a="leaderboard" kind="ghost">Show the audience leaderboard</Btn></>}
             <h2>Start a round</h2>
             <div className="stack-sm">
-              {[1, 2, 3, 4].map((r) => <Btn key={r} a={`start:${r}`} kind={g.done.includes(r) ? 'ghost' : ''}>{`${g.done.includes(r) ? 'Replay' : 'Start'} Round ${r} · ${ROUND_NAMES[r]}`}</Btn>)}
+              {[1, 2, 3].map((r) => <Btn key={r} a={`start:${r}`} kind={g.done.includes(r) ? 'ghost' : ''}>{`${g.done.includes(r) ? 'Replay' : 'Start'} Round ${r} · ${ROUND_NAMES[r]}`}</Btn>)}
             </div>
           </>
         );
-      case 'intro': return <><Btn a="next">{g.round === 5 ? 'Ask the tie-breaker' : g.round === 3 ? 'Go to the wheel' : g.round === 4 ? `Choose a ${w.t}` : 'Show first question'}</Btn>{g.round !== 5 && <Btn a="predict" kind="ghost">Open audience prediction</Btn>}</>;
+      case 'intro': return <><Btn a="next">{g.round === 5 ? 'Ask the tie-breaker' : g.round === 2 ? 'Go to the wheel' : g.round === 3 ? `Choose a ${w.t}` : 'Show first question'}</Btn>{g.round !== 5 && <Btn a="predict" kind="ghost">Open audience prediction</Btn>}</>;
       case 'predict': return <Btn a="closePredict">Close voting and show the rules</Btn>;
       case 'leaderboard':
       case 'standings': return <Btn a="next">Back to results</Btn>;
       case 'spin': return g.order?.length ? <Btn a="next">Start Tile Blitz</Btn> : <Btn a="spin">Spin the wheel</Btn>;
       case 'pick': return <><p className="hint">{nameOf(g.activeTeamId)} is choosing a tile.</p><Btn a="randomTile" kind="ghost">Pick a random tile for them</Btn></>;
       case 'question': return <Btn a="reveal">Reveal answer now</Btn>;
-      case 'reveal': return <Btn a="next">{g.round === 3 ? (lastStep ? 'Show results' : 'Next turn') : lastStep ? 'Show results' : 'Next question'}</Btn>;
+      case 'reveal': return <Btn a="next">{g.round === 2 ? (lastStep ? 'Show results' : 'Next turn') : lastStep ? 'Show results' : 'Next question'}</Btn>;
       case 'select':
         return (
           <>
@@ -84,7 +84,7 @@ export function ModeratorRoom() {
       <div className="kpis">
         <div><b>{connected}</b><span>of {rt.lobby?.teams.length ?? 0} {w.ts}</span></div>
         <div><b>{rt.lobby?.audience ?? 0}</b><span>in the audience</span></div>
-        {g?.phase === 'question' && [1, 2, 5].includes(g.round) && <div><b>{g.answered}</b><span>of {g.connectedTeams} answered</span></div>}
+        {g?.phase === 'question' && [1, 5].includes(g.round) && <div><b>{g.answered}</b><span>of {g.connectedTeams} answered</span></div>}
         {g?.phase === 'play' && g.r4 && <div><b>{g.r4.correct}</b><span>correct · {g.r4.remaining} left</span></div>}
       </div>
       {rt.correct && <Alert kind="success">{g?.phase === 'play' ? 'Answer' : 'Correct answer'}: <strong>{rt.correct}</strong></Alert>}

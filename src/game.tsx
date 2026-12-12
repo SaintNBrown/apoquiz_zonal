@@ -64,9 +64,8 @@ type W = ReturnType<typeof words>;
 const RULES: Record<number, (r: { questions: number; seconds: number }, w: W) => string[]> = {
   5: (r, w) => [`One extra question, ${r.seconds} seconds on the clock`, `Only the ${w.ts} who are level answer it`, 'The fastest correct answer wins the tie', 'These points only break ties. They don’t change the totals'],
   1: (r, w) => [`${r.questions} questions, ${r.seconds} seconds each`, `Every ${w.t} sees each question at the same moment`, 'Pick an answer and it locks. Faster correct answers earn more points', 'A wrong answer or no answer earns 0'],
-  2: (r, w) => [`${r.questions} questions, ${r.seconds} seconds each`, `Every ${w.t} sees each question at the same moment`, 'Pick an answer and it locks. Faster correct answers earn more points', 'A wrong answer or no answer earns 0'],
-  3: (r, w) => [`${r.questions} tiles, each hiding a question`, `The wheel decides the order the ${w.ts} play in`, `On your turn, choose a tile and answer within ${r.seconds} seconds`, 'A correct answer wins the tile’s points'],
-  4: (r, w) => [`One ${w.t} at a time, ${r.seconds} seconds on the clock`, `Up to ${r.questions} questions appear on screen`, 'Shout your answers. The moderator marks each Correct or Skip', 'Skipped questions come back around. No penalty for wrong answers'],
+  2: (r, w) => [`${r.questions} tiles, each hiding a question`, `The wheel decides the order the ${w.ts} play in`, `On your turn, choose a tile and answer within ${r.seconds} seconds`, 'A correct answer wins the tile’s points'],
+  3: (r, w) => [`One ${w.t} at a time, ${r.seconds} seconds on the clock`, `Up to ${r.questions} questions appear on screen`, 'Shout your answers. The moderator marks each Correct or Skip', 'Skipped questions come back around. No penalty for wrong answers'],
 };
 export function Rules({ round, rules, mode }: { round: number; rules: { questions: number; seconds: number }; mode?: Mode }) {
   return (
@@ -215,20 +214,20 @@ export function LeaderList({ rows, dark }: { rows: LeaderRow[]; dark?: boolean }
   );
 }
 
-/** Accumulated results across Rounds 1 to 4. A TB column appears once tie-break points exist. */
+/** Accumulated results across Rounds 1 to 3. A TB column appears once tie-break points exist. */
 export function BreakdownTable({ rows, label, dark, startRank = 1 }: { rows: BreakdownRow[]; label: string; dark?: boolean; startRank?: number }) {
   let rank = startRank;
   const showTb = rows.some((r) => r.tb > 0);
   return (
     <table className={`btable${dark ? ' on-dark' : ''}`}>
-      <thead><tr><th>#</th><th>{label}</th><th>R1</th><th>R2</th><th>R3</th><th>R4</th>{showTb && <th title="Tie-break points">TB</th>}<th>Total</th></tr></thead>
+      <thead><tr><th>#</th><th>{label}</th><th>R1</th><th>R2</th><th>R3</th>{showTb && <th title="Tie-break points">TB</th>}<th>Total</th></tr></thead>
       <tbody>
         {rows.map((r, i) => {
           if (i > 0 && r.total !== rows[i - 1].total) rank = startRank + i;
           return (
             <tr key={r.teamId} style={zone(r.color)}>
               <td className="rk-n">{rank}</td><td className="nm"><span className="zone-dot" />{r.name}</td>
-              <td>{r.r1}</td><td>{r.r2}</td><td>{r.r3}</td><td>{r.r4}</td>{showTb && <td>{r.tb}</td>}<td className="tot">{r.total}</td>
+              <td>{r.r1}</td><td>{r.r2}</td><td>{r.r3}</td>{showTb && <td>{r.tb}</td>}<td className="tot">{r.total}</td>
             </tr>
           );
         })}

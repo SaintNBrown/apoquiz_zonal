@@ -14,8 +14,8 @@ export type JoinPayload =
 export type JoinAck = { ok: true; lobby: Lobby; team?: TeamInfo } | { ok: false; error: string; field?: string };
 export type Ack = { ok: true } | { ok: false; error: string };
 
-/** Round 1 was played offline. The system runs Rounds 2 to 4. */
-export type RoundNo = 1 | 2 | 3 | 4;
+/** Three rounds: 1 Rapid Fire, 2 Tile Blitz, 3 Ultimate Challenge. */
+export type RoundNo = 1 | 2 | 3;
 /** 5 is the tie-breaker: extra questions the moderator can add after Round 2. */
 export type QRound = RoundNo | 5;
 
@@ -26,24 +26,23 @@ export interface CreatedSession {
   teams: { refId: string; name: string; joinCode: string }[];
 }
 
-/** Round 2 = timed multiple choice, 3 = tile blitz (each tile holds a question), 4 = spoken answers. */
+/** Round 1 = timed multiple choice, 2 = tile blitz (each tile holds a question), 3 = spoken answers, 5 = tie-breaker (multiple choice). */
 export interface Question {
   id: string;
   round: QRound;
   text: string;
   options: string[];
   correct: number; // index into options; -1 for spoken-answer questions
-  answer: string; // spoken answer (round 4) or optional note
+  answer: string; // spoken answer (round 3) or optional note
   points: number; // tile blitz points for this tile; 0 = use the round default
   active: boolean;
 }
 
 export interface Settings {
   round1: { count: number; seconds: number; maxPoints: number; minPercent: number };
+  round2: { tiles: number; seconds: number; pointsPerTile: number };
+  round3: { count: number; seconds: number; pointsPerCorrect: number };
   tiebreak: { seconds: number; maxPoints: number };
-  round2: { count: number; seconds: number; maxPoints: number; minPercent: number };
-  round3: { tiles: number; seconds: number; pointsPerTile: number };
-  round4: { count: number; seconds: number; pointsPerCorrect: number };
   audience: { pointsPerCorrect: number; leaderboardSize: number };
 }
 export interface AdminData { zones: Zone[]; participants: Participant[]; questions: Question[]; settings: Settings }
@@ -62,8 +61,8 @@ export interface TileInfo { n: number; takenBy?: string; correct?: boolean }
 export interface R4Info { teamId?: string; question?: string; remaining: number; correct: number; skipped: number; played: string[] }
 export interface PredictBoard { votes: number; board: { teamId: string; points: number; counts: number[] }[] }
 export interface LeaderRow { rank: number; name: string; zone: string; phone: string; points: number }
-/** One row of the accumulated results: Round 1 (played offline) plus Rounds 2 to 4. */
-export interface BreakdownRow { teamId: string; name: string; color: string; r1: number; r2: number; r3: number; r4: number; tb: number; total: number }
+/** One row of the accumulated results across Rounds 1 to 3, plus tie-break points. */
+export interface BreakdownRow { teamId: string; name: string; color: string; r1: number; r2: number; r3: number; tb: number; total: number }
 export interface SessionSummary { code: string; mode: Mode; status: 'active' | 'ended'; createdAt: number; endedAt?: number; round: number; phase: string; entries: number; connected: number; audience: number }
 export interface SessionDetail extends SessionSummary {
   pin?: string;

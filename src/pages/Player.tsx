@@ -19,7 +19,7 @@ function Player({ game, lobby, offset, team, soundOn }: { game: GameState; lobby
   const active = teams.find((t) => t.id === game.activeTeamId);
   const myTurn = !!team && team.id === game.activeTeamId;
   const inTiebreak = game.round !== 5 || !team || !!game.tiebreak?.teamIds.includes(team.id);
-  const canAnswer = (!team || game.round !== 3 || myTurn) && inTiebreak;
+  const canAnswer = (!team || game.round !== 2 || myTurn) && inTiebreak;
   useCountdownSound(left, game.seconds, game.phase === 'question' && canAnswer, soundOn);
   const tiedNames = teams.filter((t) => game.tiebreak?.teamIds.includes(t.id)).map((t) => t.name);
   const w = words(game.mode);
@@ -58,9 +58,9 @@ function Player({ game, lobby, offset, team, soundOn }: { game: GameState; lobby
       if (!game.question) return null;
       return (
         <>
-          <div className="qhead"><span className="muted">{game.round === 3 ? `Tile · ${active?.name}` : game.round === 5 ? 'Tie-breaker question' : `Question ${game.index + 1} of ${game.total}`}</span><Ring left={left} total={game.seconds} /></div>
+          <div className="qhead"><span className="muted">{game.round === 2 ? `Tile · ${active?.name}` : game.round === 5 ? 'Tie-breaker question' : `Question ${game.index + 1} of ${game.total}`}</span><Ring left={left} total={game.seconds} /></div>
           <p className="qtext">{game.question.text}</p>
-          {game.round === 3 && !myTurn && team && <Alert kind="info">{active?.name} is answering this one.</Alert>}
+          {game.round === 2 && !myTurn && team && <Alert kind="info">{active?.name} is answering this one.</Alert>}
           {game.round === 5 && !inTiebreak && <Alert kind="info">This tie-breaker is for {joinNames(tiedNames)}. Watch the big screen.</Alert>}
           <Options options={game.question.options} chosen={chosen} onPick={choose} locked={!canAnswer} />
           {err}

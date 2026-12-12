@@ -97,7 +97,7 @@ function ScreenGame({ game, lobby, offset, sound }: { game: GameState; lobby: Lo
       body = (
         <>
           <div className="progress"><i style={{ width: `${(game.index / Math.max(1, game.total)) * 100}%` }} /></div>
-          <div className="q-top"><span className="eyebrow">{game.round === 3 ? `${active?.name} is answering` : game.round === 5 ? 'Tie-breaker' : `Question ${game.index + 1} of ${game.total}`} · {game.round === 3 ? '' : `${game.answered} of ${game.connectedTeams} answered`}</span><Ring left={left} total={game.seconds} size={120} /></div>
+          <div className="q-top"><span className="eyebrow">{game.round === 2 ? `${active?.name} is answering` : game.round === 5 ? 'Tie-breaker' : `Question ${game.index + 1} of ${game.total}`} · {game.round === 2 ? '' : `${game.answered} of ${game.connectedTeams} answered`}</span><Ring left={left} total={game.seconds} size={120} /></div>
           <p className="qtext huge">{q.text}</p>
           <Options options={q.options} />
         </>
@@ -155,7 +155,7 @@ function ScreenGame({ game, lobby, offset, sound }: { game: GameState; lobby: Lo
     case 'standings':
       body = (
         <div className="glass wide">
-          <span className="eyebrow">Accumulated results · Rounds 1 to 4</span>
+          <span className="eyebrow">Accumulated results · Rounds 1 to 3</span>
           <h1>Overall standings</h1>
           <BreakdownPages rows={game.breakdown ?? []} label={w.T} />
         </div>
