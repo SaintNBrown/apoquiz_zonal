@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Alert, Brand, Shell, zone } from '../ui';
 import { clearCreds, loadCreds, useRealtime } from '../lib/realtime';
+import { SoundToggle } from '../sound';
 import type { JoinPayload, Lobby } from '../../shared/types';
 
 export function useRoom(role: JoinPayload['role']) {
@@ -30,7 +31,7 @@ export const Teams = ({ lobby, onDark }: { lobby: Lobby; onDark?: boolean }) => 
   </ul>
 );
 
-export function PlayerFrame({ who, color, round, offline, points, footer, children }: { who: string; color?: string; round?: string; offline?: boolean; points?: number | null; footer?: ReactNode; children: ReactNode }) {
+export function PlayerFrame({ who, color, round, offline, points, footer, sound, children }: { who: string; color?: string; round?: string; offline?: boolean; points?: number | null; footer?: ReactNode; sound?: [boolean, (v: boolean) => void]; children: ReactNode }) {
   return (
     <div className="site">
       <header className="topbar player-top">
@@ -39,7 +40,7 @@ export function PlayerFrame({ who, color, round, offline, points, footer, childr
         {points !== undefined && points !== null && <span className="points-chip">{points} pts</span>}
       </header>
       <main className="page">
-        {round && <span className="round-pill">{round}</span>}
+        <div className="pill-row">{round ? <span className="round-pill">{round}</span> : <span />}{sound && <SoundToggle on={sound[0]} set={sound[1]} />}</div>
         {offline && <Alert kind="info">Connection lost. Reconnecting…</Alert>}
         <section className="card stack">{children}</section>
       </main>

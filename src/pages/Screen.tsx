@@ -7,6 +7,7 @@ import { Bars, BigCount, BreakdownTable, Confetti, LeaderList, Options, PredictB
 import { clearCreds } from '../lib/realtime';
 import { config, roundLabel, words } from '../config';
 import { Failure, Teams, useRoom } from './roomShared';
+import { SoundToggle, useCountdownSound, useSoundPref } from '../sound';
 import type { BreakdownRow, GameState, LeaderRow, Lobby } from '../../shared/types';
 
 /** Shows the leaderboard 20 at a time, rotating automatically so the whole top 100 gets its moment. */
@@ -34,21 +35,22 @@ function BreakdownPages({ rows, label }: { rows: BreakdownRow[]; label: string }
   );
 }
 
-function Top({ round, lobby }: { round?: number; lobby: Lobby | null }) {
+function Top({ round, lobby, sound }: { round?: number; lobby: Lobby | null; sound: [boolean, (v: boolean) => void] }) {
   const w = words(lobby?.mode);
   const ready = lobby?.teams.filter((t) => t.connected).length ?? 0;
   return (
     <header className="stage-top">
       <Brand light />
       {!!round && <span className="round-chip">{roundLabel(round)}</span>}
-      <div className="counts"><span><b>{ready}</b> {w.ts}</span><span><b>{lobby?.audience ?? 0}</b> audience</span></div>
+      <div className="counts"><SoundToggle on={sound[0]} set={sound[1]} /><span><b>{ready}</b> {w.ts}</span><span><b>{lobby?.audience ?? 0}</b> audience</span></div>
     </header>
   );
 }
 
-function ScreenGame({ game, lobby, offset }: { game: GameState; lobby: Lobby | null; offset: number }) {
+function ScreenGame({ game, lobby, offset, sound }: { game: GameState; lobby: Lobby | null; offset: number; sound: [boolean, (v: boolean) => void] }) {
   const w = words(game.mode);
   const left = useCountdown(game.endsAt, offset);
+  useCountdownSound(left, game.seconds, game.phase === 'question' || game.phase === 'play', sound[0]);
   const teams = game.standings.map((s) => ({ id: s.teamId, name: s.name, color: s.color }));
   const active = teams.find((t) => t.id === game.activeTeamId);
   const q = game.question;
@@ -58,7 +60,7 @@ function ScreenGame({ game, lobby, offset }: { game: GameState; lobby: Lobby | n
 
   switch (game.phase) {
     case 'intro':
-      body = <div className="glass narrow"><span className="eyebrow">How it works</span><h1>{roundLabel(game.round)}</h1><Rules round={game.round} rules={game.rules} mode={game.mode} /></div>;
+      body = <div className="glass narrow"><span className="eyebrow">How it works</span><h1>{roundLabel(game.round)}</h1>{game.round === 5 && <p className="tb-names">{teams.filter((t) => game.tiebreak?.teamIds.includes(t.id)).map((t) => t.name).join(' · ')}</p>}<Rules round={game.round} rules={game.rules} mode={game.mode} /></div>;
       break;
     case 'predict':
       body = (
@@ -95,7 +97,7 @@ function ScreenGame({ game, lobby, offset }: { game: GameState; lobby: Lobby | n
       body = (
         <>
           <div className="progress"><i style={{ width: `${(game.index / Math.max(1, game.total)) * 100}%` }} /></div>
-          <div className="q-top"><span className="eyebrow">{game.round === 3 ? `${active?.name} is answering` : `Question ${game.index + 1} of ${game.total}`} · {game.round === 3 ? '' : `${game.answered} of ${game.connectedTeams} answered`}</span><Ring left={left} total={game.seconds} size={120} /></div>
+          <div className="q-top"><span className="eyebrow">{game.round === 3 ? `${active?.name} is answering` : game.round === 5 ? 'Tie-breaker' : `Question ${game.index + 1} of ${game.total}`} · {game.round === 3 ? '' : `${game.answered} of ${game.connectedTeams} answered`}</span><Ring left={left} total={game.seconds} size={120} /></div>
           <p className="qtext huge">{q.text}</p>
           <Options options={q.options} />
         </>
@@ -145,7 +147,7 @@ function ScreenGame({ game, lobby, offset }: { game: GameState; lobby: Lobby | n
     case 'results':
       body = (
         <div className="results-grid">
-          <div className="glass"><span className="eyebrow">Round complete</span><h1>{roundLabel(game.round)} results</h1><Bars standings={game.roundStandings} field="round" dark /></div>
+          <div className="glass"><span className="eyebrow">Round complete</span><h1>{roundLabel(game.round)} results</h1><Bars standings={game.round === 5 ? game.roundStandings.filter((s) => game.tiebreak?.teamIds.includes(s.teamId)) : game.roundStandings} field="round" dark /></div>
           <div className="glass"><span className="eyebrow">Audience</span><h2>Top audience</h2>{!!game.prediction?.total && <p className="muted-l pred">Audience predictions: <b>{Math.round((game.prediction.right / game.prediction.total) * 100)}%</b> ({game.prediction.right} of {game.prediction.total}) picked the round winner. Just for fun.</p>}<ol className="top">{game.topAudience.length ? game.topAudience.map((a) => <li key={a.name}><span>{a.name}</span><b>{a.points}</b></li>) : <li><span>No audience points yet</span></li>}</ol></div>
         </div>
       );
@@ -153,7 +155,7 @@ function ScreenGame({ game, lobby, offset }: { game: GameState; lobby: Lobby | n
     case 'standings':
       body = (
         <div className="glass wide">
-          <span className="eyebrow">Accumulated results · Round 1 (offline) plus Rounds 2 to 4</span>
+          <span className="eyebrow">Accumulated results · Rounds 1 to 4</span>
           <h1>Overall standings</h1>
           <BreakdownPages rows={game.breakdown ?? []} label={w.T} />
         </div>
@@ -174,7 +176,7 @@ function ScreenGame({ game, lobby, offset }: { game: GameState; lobby: Lobby | n
 
   return (
     <div className="stage">
-      <Top round={game.phase === 'final' ? 0 : game.round} lobby={lobby} />
+      <Top round={game.phase === 'final' ? 0 : game.round} lobby={lobby} sound={sound} />
       <main className="stage-body">{body}</main>
       {mini && <footer className="stage-foot">{game.standings.map((s) => <span key={s.teamId} className="pill" style={zone(s.color)}><i />{s.name}<b>{s.total}</b></span>)}</footer>}
       {game.phase === 'final' && <Confetti />}
@@ -185,14 +187,15 @@ function ScreenGame({ game, lobby, offset }: { game: GameState; lobby: Lobby | n
 
 export function ScreenLobby() {
   const { creds, rt } = useRoom('screen');
+  const sound = useSoundPref('zq.sound.screen', true);
   if (!creds) return <Navigate to="/join/screen" replace />;
   if (rt.status === 'error') return <Failure message={rt.error} to="/join/screen" />;
-  if (rt.game && rt.game.phase !== 'lobby') return <ScreenGame game={rt.game} lobby={rt.lobby} offset={rt.offset} />;
+  if (rt.game && rt.game.phase !== 'lobby') return <ScreenGame game={rt.game} lobby={rt.lobby} offset={rt.offset} sound={sound} />;
   const lobby = rt.lobby;
   const ready = lobby?.teams.filter((t) => t.connected).length ?? 0;
   return (
     <div className="stage">
-      <Top lobby={lobby} />
+      <Top lobby={lobby} sound={sound} />
       <main className="stage-body lobby">
         <div className="lobby-main">
           <div className="lobby-code">

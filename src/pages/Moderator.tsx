@@ -1,14 +1,16 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Navigate } from 'react-router-dom';
 import { Alert, Shell, zone } from '../ui';
 import { Icon } from '../icons';
 import { sendMod } from '../lib/realtime';
-import { ROUND_NAMES, roundLabel, words } from '../config';
+import { ROUND_NAMES, joinNames, ordinal, roundLabel, words } from '../config';
 import { Failure, Teams, useRoom } from './roomShared';
 
 export function ModeratorRoom() {
   const { creds, rt } = useRoom('moderator');
   const [msg, setMsg] = useState('');
+  const [skipTb, setSkipTb] = useState(false);
+  useEffect(() => setSkipTb(false), [rt.game?.phase, rt.game?.round]);
   if (!creds) return <Navigate to="/join/moderator" replace />;
   if (rt.status === 'error') return <Failure message={rt.error} to="/join/moderator" />;
   const g = rt.game;
@@ -26,14 +28,25 @@ export function ModeratorRoom() {
       case 'results':
         return (
           <>
+            {g.phase === 'results' && (g.round === 2 || g.round === 5) && !skipTb && (
+              <div className="tbcard">
+                <h2>Tie-breaker?</h2>
+                <p className="hint">{g.ties.length ? `Level on points: ${g.ties.map((t) => `${ordinal(t.rank)} place, ${joinNames(t.names)}`).join('. ')}.` : `Nobody is level right now. You can still add a question for everyone.`} {g.tiebreak?.unused ?? 0} unused tie-breaking question{(g.tiebreak?.unused ?? 0) === 1 ? '' : 's'}.</p>
+                <div className="stack-sm">
+                  {g.ties.map((t) => <Btn key={t.rank} a={`tiebreak:${t.rank}`}>{`Add a question for ${ordinal(t.rank)} place: ${joinNames(t.names)}`}</Btn>)}
+                  <Btn a="tiebreak:all" kind="ghost">{`Add a question for every ${w.t}`}</Btn>
+                  <button className="btn text" onClick={() => setSkipTb(true)}>No tie-breaker, continue</button>
+                </div>
+              </div>
+            )}
             {g.phase === 'results' && <><Btn a="final">Show the champion</Btn><Btn a="standings" kind="ghost">Show overall standings</Btn><Btn a="leaderboard" kind="ghost">Show the audience leaderboard</Btn></>}
             <h2>Start a round</h2>
             <div className="stack-sm">
-              {[2, 3, 4].map((r) => <Btn key={r} a={`start:${r}`} kind={g.done.includes(r) ? 'ghost' : ''}>{`${g.done.includes(r) ? 'Replay' : 'Start'} Round ${r} · ${ROUND_NAMES[r]}`}</Btn>)}
+              {[1, 2, 3, 4].map((r) => <Btn key={r} a={`start:${r}`} kind={g.done.includes(r) ? 'ghost' : ''}>{`${g.done.includes(r) ? 'Replay' : 'Start'} Round ${r} · ${ROUND_NAMES[r]}`}</Btn>)}
             </div>
           </>
         );
-      case 'intro': return <><Btn a="next">{g.round === 2 ? 'Show first question' : g.round === 3 ? 'Go to the wheel' : `Choose a ${w.t}`}</Btn><Btn a="predict" kind="ghost">Open audience prediction</Btn></>;
+      case 'intro': return <><Btn a="next">{g.round === 5 ? 'Ask the tie-breaker' : g.round === 3 ? 'Go to the wheel' : g.round === 4 ? `Choose a ${w.t}` : 'Show first question'}</Btn>{g.round !== 5 && <Btn a="predict" kind="ghost">Open audience prediction</Btn>}</>;
       case 'predict': return <Btn a="closePredict">Close voting and show the rules</Btn>;
       case 'leaderboard':
       case 'standings': return <Btn a="next">Back to results</Btn>;
@@ -71,7 +84,7 @@ export function ModeratorRoom() {
       <div className="kpis">
         <div><b>{connected}</b><span>of {rt.lobby?.teams.length ?? 0} {w.ts}</span></div>
         <div><b>{rt.lobby?.audience ?? 0}</b><span>in the audience</span></div>
-        {g?.phase === 'question' && g.round === 2 && <div><b>{g.answered}</b><span>of {g.connectedTeams} answered</span></div>}
+        {g?.phase === 'question' && [1, 2, 5].includes(g.round) && <div><b>{g.answered}</b><span>of {g.connectedTeams} answered</span></div>}
         {g?.phase === 'play' && g.r4 && <div><b>{g.r4.correct}</b><span>correct · {g.r4.remaining} left</span></div>}
       </div>
       {rt.correct && <Alert kind="success">{g?.phase === 'play' ? 'Answer' : 'Correct answer'}: <strong>{rt.correct}</strong></Alert>}

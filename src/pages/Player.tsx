@@ -4,11 +4,12 @@ import { Alert, zone } from '../ui';
 import { Icon } from '../icons';
 import { Bars, Options, Ring, Rules, SpinBoard, TileGrid, useCountdown, BigCount, Confetti, RankPicker, ReactionBar, LeaderList } from '../game';
 import { sendAnswer, sendPick, sendPredict } from '../lib/realtime';
-import { roundLabel, words } from '../config';
+import { joinNames, roundLabel, words } from '../config';
 import { Failure, PlayerFrame, Teams, useRoom } from './roomShared';
+import { useCountdownSound, useSoundPref } from '../sound';
 import type { GameState, Lobby, TeamInfo } from '../../shared/types';
 
-function Player({ game, lobby, offset, team }: { game: GameState; lobby: Lobby | null; offset: number; team?: TeamInfo }) {
+function Player({ game, lobby, offset, team, soundOn }: { game: GameState; lobby: Lobby | null; offset: number; team?: TeamInfo; soundOn: boolean }) {
   const [pick, setPick] = useState<{ k: string; c: number } | null>(null);
   const [msg, setMsg] = useState('');
   const left = useCountdown(game.endsAt, offset);
@@ -17,7 +18,10 @@ function Player({ game, lobby, offset, team }: { game: GameState; lobby: Lobby |
   const teams = game.standings.map((s) => ({ id: s.teamId, name: s.name, color: s.color }));
   const active = teams.find((t) => t.id === game.activeTeamId);
   const myTurn = !!team && team.id === game.activeTeamId;
-  const canAnswer = !team || game.round !== 3 || myTurn;
+  const inTiebreak = game.round !== 5 || !team || !!game.tiebreak?.teamIds.includes(team.id);
+  const canAnswer = (!team || game.round !== 3 || myTurn) && inTiebreak;
+  useCountdownSound(left, game.seconds, game.phase === 'question' && canAnswer, soundOn);
+  const tiedNames = teams.filter((t) => game.tiebreak?.teamIds.includes(t.id)).map((t) => t.name);
   const w = words(game.mode);
 
   async function choose(c: number) {
@@ -54,9 +58,10 @@ function Player({ game, lobby, offset, team }: { game: GameState; lobby: Lobby |
       if (!game.question) return null;
       return (
         <>
-          <div className="qhead"><span className="muted">{game.round === 3 ? `Tile · ${active?.name}` : `Question ${game.index + 1} of ${game.total}`}</span><Ring left={left} total={game.seconds} /></div>
+          <div className="qhead"><span className="muted">{game.round === 3 ? `Tile · ${active?.name}` : game.round === 5 ? 'Tie-breaker question' : `Question ${game.index + 1} of ${game.total}`}</span><Ring left={left} total={game.seconds} /></div>
           <p className="qtext">{game.question.text}</p>
           {game.round === 3 && !myTurn && team && <Alert kind="info">{active?.name} is answering this one.</Alert>}
+          {game.round === 5 && !inTiebreak && <Alert kind="info">This tie-breaker is for {joinNames(tiedNames)}. Watch the big screen.</Alert>}
           <Options options={game.question.options} chosen={chosen} onPick={choose} locked={!canAnswer} />
           {err}
           {chosen !== null && <p className="hint waiting"><i className="pulse" />Answer locked. Waiting for the reveal.</p>}
@@ -73,7 +78,7 @@ function Player({ game, lobby, offset, team }: { game: GameState; lobby: Lobby |
           <p className="qtext">{game.question.text}</p>
           <Options options={game.question.options} chosen={choice} correct={game.reveal.correct} />
           {team && !mine
-            ? <Alert kind={other.correct ? 'success' : 'info'}>{active?.name} {other.correct ? `got it right (+${other.points})` : 'missed this one'}.</Alert>
+            ? game.round === 5 ? <Alert kind="info">The tie-breaker was between {joinNames(tiedNames)}.</Alert> : <Alert kind={other.correct ? 'success' : 'info'}>{active?.name} {other.correct ? `got it right (+${other.points})` : 'missed this one'}.</Alert>
             : <div className={`verdict ${ok ? 'good' : 'bad'}`}><Icon name={ok ? 'check' : 'x'} size={22} />{choice === null || choice === undefined ? 'No answer in time. 0 points.' : ok ? `Correct${mine ? `, +${mine.points} points` : ''}` : 'Not this time. 0 points.'}</div>}
         </>
       );
@@ -90,7 +95,7 @@ function Player({ game, lobby, offset, team }: { game: GameState; lobby: Lobby |
         </>
       );
     case 'results':
-      return <><h1>{roundLabel(game.round)} results</h1><Bars standings={game.roundStandings} field="round" /></>;
+      return <><h1>{roundLabel(game.round)} results</h1><Bars standings={game.round === 5 ? game.roundStandings.filter((s) => game.tiebreak?.teamIds.includes(s.teamId)) : game.roundStandings} field="round" /></>;
     case 'final':
       return <><Confetti /><h1>Champions: {game.standings[0]?.name}</h1><Bars standings={game.standings} /></>;
   }
@@ -98,23 +103,25 @@ function Player({ game, lobby, offset, team }: { game: GameState; lobby: Lobby |
 
 export function TeamRoom() {
   const { creds, rt } = useRoom('team');
+  const sound = useSoundPref('zq.sound.phone', false);
   if (!creds) return <Navigate to="/join/team" replace />;
   if (rt.status === 'error') return <Failure message={rt.error} to="/join/team" />;
   return (
-    <PlayerFrame who={rt.team?.name ?? 'Joining…'} color={rt.team?.color} round={rt.game?.round ? roundLabel(rt.game.round) : undefined} offline={rt.status === 'offline'}>
-      {rt.game && <Player game={rt.game} lobby={rt.lobby} offset={rt.offset} team={rt.team} />}
+    <PlayerFrame sound={sound} who={rt.team?.name ?? 'Joining…'} color={rt.team?.color} round={rt.game?.round ? roundLabel(rt.game.round) : undefined} offline={rt.status === 'offline'}>
+      {rt.game && <Player game={rt.game} lobby={rt.lobby} offset={rt.offset} team={rt.team} soundOn={sound[0]} />}
     </PlayerFrame>
   );
 }
 
 export function AudienceRoom() {
   const { creds, rt } = useRoom('audience');
+  const sound = useSoundPref('zq.sound.phone', false);
   if (!creds) return <Navigate to="/join/audience" replace />;
   if (rt.status === 'error') return <Failure message={rt.error} to="/join/audience" />;
   const name = creds.role === 'audience' ? creds.fullName : '';
   return (
-    <PlayerFrame who={name} round={rt.game?.round ? roundLabel(rt.game.round) : 'Audience'} offline={rt.status === 'offline'} points={rt.me ?? 0} footer={<ReactionBar />}>
-      {rt.game && <Player game={rt.game} lobby={rt.lobby} offset={rt.offset} />}
+    <PlayerFrame sound={sound} who={name} round={rt.game?.round ? roundLabel(rt.game.round) : 'Audience'} offline={rt.status === 'offline'} points={rt.me ?? 0} footer={<ReactionBar />}>
+      {rt.game && <Player game={rt.game} lobby={rt.lobby} offset={rt.offset} soundOn={sound[0]} />}
     </PlayerFrame>
   );
 }

@@ -5,7 +5,7 @@ import path from 'path';
 import { Server, type Socket } from 'socket.io';
 import { cleanParticipants, cleanQuestions, cleanSettings, cleanZones, db, save } from './db';
 import { validateAudience } from '../shared/validate';
-import type { Ack, BreakdownRow, CreatedSession, Mode, SessionDetail, SessionSummary, GameState, JoinAck, JoinPayload, Lobby, Phase, Question, RevealInfo, RoundNo, TeamInfo } from '../shared/types';
+import type { Ack, BreakdownRow, CreatedSession, Mode, SessionDetail, SessionSummary, GameState, JoinAck, JoinPayload, Lobby, Phase, QRound, Question, RevealInfo, RoundNo, TeamInfo, TieGroup } from '../shared/types';
 
 const ADMIN_KEY = process.env.ADMIN_KEY ?? 'admin';
 const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -13,22 +13,23 @@ const rand = (n: number) => Array.from({ length: n }, () => ALPHABET[Math.floor(
 const digits = (n: number) => Array.from({ length: n }, () => Math.floor(Math.random() * 10)).join('');
 const shuffle = <T,>(a: T[]) => { const x = [...a]; for (let i = x.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [x[i], x[j]] = [x[j], x[i]]; } return x; };
 
-interface Team extends TeamInfo { joinCode: string; sockets: Set<string>; total: number; start: number }
+interface Team extends TeamInfo { joinCode: string; sockets: Set<string>; total: number; start: number; tb: number }
 interface Aud { fullName: string; zoneId: string; phone: string; dob: string; sockets: Set<string>; points: number }
 interface Tile { n: number; q: Question; takenBy?: string; correct?: boolean }
 interface Game {
   predictions: Map<string, string[]>;
-  round: 0 | RoundNo; phase: Phase; i: number; endsAt: number; seconds: number; timer?: NodeJS.Timeout;
+  tbIds: string[]; round: 0 | QRound; phase: Phase; i: number; endsAt: number; seconds: number; timer?: NodeJS.Timeout;
   qs: Question[]; teamAns: Map<string, { choice: number; at: number }>; audAns: Map<string, number>;
   reveal?: RevealInfo; last: Map<string, number>; roundPts: Map<string, number>;
   order: string[]; spinAt: number; turn: number; tiles: Tile[]; picked: number;
   r4Team?: string; r4Queue: Question[]; r4Correct: number; r4Skipped: number; r4Played: string[];
   done: number[];
 }
-interface Session { mode: Mode; createdAt: number; reactBuf: string[]; reactTimer?: NodeJS.Timeout; emitTimer?: NodeJS.Timeout; code: string; pin: string; teams: Team[]; audience: Map<string, Aud>; game: Game; roundLog: Map<number, Map<string, number>> }
+interface Session { tbUsed: Set<string>; mode: Mode; createdAt: number; reactBuf: string[]; reactTimer?: NodeJS.Timeout; emitTimer?: NodeJS.Timeout; code: string; pin: string; teams: Team[]; audience: Map<string, Aud>; game: Game; roundLog: Map<number, Map<string, number>> }
 
 const who = (s: Session) => (s.mode === 'participants' ? 'participant' : 'team');
 const newGame = (done: number[] = []): Game => ({
+  tbIds: [],
   predictions: new Map(),
   round: 0, phase: 'lobby', i: -1, endsAt: 0, seconds: 0, qs: [], teamAns: new Map(), audAns: new Map(), last: new Map(), roundPts: new Map(),
   order: [], spinAt: 0, turn: 0, tiles: [], picked: 0, r4Queue: [], r4Correct: 0, r4Skipped: 0, r4Played: [], done,
@@ -52,22 +53,39 @@ const findByJoinCode = (joinCode: string) => {
 };
 
 const activeTeam = (g: Game) => (g.order.length ? g.order[g.turn % g.order.length] : undefined);
+/** Rounds 1 and 2 are timed multiple choice, and so is the tie-breaker (5). */
+const isMcq = (r: number) => r === 1 || r === 2 || r === 5;
 const curQ = (g: Game): Question | undefined =>
-  g.round === 2 ? g.qs[g.i] : g.round === 3 ? g.tiles[g.picked - 1]?.q : g.round === 4 ? g.r4Queue[0] : undefined;
+  isMcq(g.round) ? g.qs[g.i] : g.round === 3 ? g.tiles[g.picked - 1]?.q : g.round === 4 ? g.r4Queue[0] : undefined;
 const avail = (r: number) => db.questions.filter((q) => q.round === r && q.active).length;
 
 function rulesFor(r: number) {
   const st = db.settings;
   if (r === 3) return { questions: Math.min(st.round3.tiles, avail(3)), seconds: st.round3.seconds };
   if (r === 4) return { questions: Math.min(st.round4.count, avail(4)), seconds: st.round4.seconds };
+  if (r === 5) return { questions: 1, seconds: st.tiebreak.seconds };
+  if (r === 1) return { questions: Math.min(st.round1.count, avail(1)), seconds: st.round1.seconds };
   return { questions: Math.min(st.round2.count, avail(2)), seconds: st.round2.seconds };
 }
+
+/** Groups of entries level on total points and tie-break points, from the top down. */
+function tiesOf(rows: { teamId: string; name: string; total: number; tb: number }[]): TieGroup[] {
+  const sorted = [...rows].sort((a, b) => b.total - a.total || b.tb - a.tb);
+  const out: TieGroup[] = [];
+  sorted.forEach((r, i) => {
+    const prev = sorted[i - 1];
+    if (prev && prev.total === r.total && prev.tb === r.tb) out[out.length - 1].teamIds.push(r.teamId), out[out.length - 1].names.push(r.name);
+    else out.push({ rank: i + 1, teamIds: [r.teamId], names: [r.name], total: r.total });
+  });
+  return out.filter((g) => g.teamIds.length > 1);
+}
+const unusedTb = (s: Session) => db.questions.filter((q) => q.round === 5 && q.active && !s.tbUsed.has(q.id)).length;
 
 function breakdownOf(s: Session): BreakdownRow[] {
   const r = (n: number, id: string) => s.roundLog.get(n)?.get(id) ?? 0;
   return s.teams
-    .map((t) => ({ teamId: t.id, name: t.name, color: t.color, start: t.start, r2: r(2, t.id), r3: r(3, t.id), r4: r(4, t.id), total: t.total }))
-    .sort((a, b) => b.total - a.total);
+    .map((t) => ({ teamId: t.id, name: t.name, color: t.color, r1: r(1, t.id), r2: r(2, t.id), r3: r(3, t.id), r4: r(4, t.id), tb: t.tb, total: t.total }))
+    .sort((a, b) => b.total - a.total || b.tb - a.tb);
 }
 
 function summaryOf(s: Session): SessionSummary {
@@ -102,7 +120,7 @@ function stateOf(s: Session): GameState {
       return { teamId: t.id, points, counts };
     }).sort((a, b) => b.points - a.points),
   } : undefined;
-  const rows = s.teams.map((t) => ({ teamId: t.id, name: t.name, color: t.color, total: t.total, round: g.roundPts.get(t.id) ?? 0, last: g.last.get(t.id) ?? 0 }));
+  const rows = s.teams.map((t) => ({ teamId: t.id, name: t.name, color: t.color, total: t.total, tb: t.tb, round: g.roundPts.get(t.id) ?? 0, last: g.last.get(t.id) ?? 0 }));
   const topRound = Math.max(0, ...rows.map((r) => r.round));
   const winners = rows.filter((r) => r.round === topRound).map((r) => r.teamId);
   const leaderboard = g.phase === 'leaderboard' ? (() => {
@@ -118,16 +136,18 @@ function stateOf(s: Session): GameState {
     breakdown: g.phase === 'standings' || g.phase === 'final' ? breakdownOf(s) : undefined,
     prediction: g.phase === 'results' || g.phase === 'leaderboard' ? { right: preds.filter((r) => winners.includes(r[0])).length, total: preds.length } : undefined,
     phase: g.phase, round: g.round,
-    index: g.round === 2 ? g.i : g.round === 3 ? g.turn : g.r4Played.length,
-    total: g.round === 2 ? g.qs.length : g.round === 3 ? g.tiles.length : g.round === 4 ? s.teams.length : 0,
+    index: isMcq(g.round) ? g.i : g.round === 3 ? g.turn : g.r4Played.length,
+    total: isMcq(g.round) ? g.qs.length : g.round === 3 ? g.tiles.length : g.round === 4 ? s.teams.length : 0,
     question: q && (g.phase === 'question' || g.phase === 'reveal') ? { id: q.id, text: q.text, options: q.options } : undefined,
     endsAt: g.endsAt, serverNow: Date.now(), seconds: g.seconds, answered: g.teamAns.size,
-    connectedTeams: s.teams.filter((t) => t.sockets.size > 0).length,
+    connectedTeams: s.teams.filter((t) => t.sockets.size > 0 && (g.round !== 5 || g.tbIds.includes(t.id))).length,
+    ties: tiesOf(rows),
+    tiebreak: g.round === 5 ? { teamIds: g.tbIds, unused: unusedTb(s) } : { teamIds: [], unused: unusedTb(s) },
     reveal: g.phase === 'reveal' ? g.reveal : undefined,
-    standings: [...rows].sort((a, b) => b.total - a.total),
-    roundStandings: [...rows].sort((a, b) => b.round - a.round || b.total - a.total),
+    standings: [...rows].sort((a, b) => b.total - a.total || b.tb - a.tb),
+    roundStandings: [...rows].sort((a, b) => b.round - a.round || b.total - a.total || b.tb - a.tb),
     topAudience: [...s.audience.values()].filter((a) => a.points > 0).sort((a, b) => b.points - a.points).slice(0, 5).map((a) => ({ name: a.fullName, points: a.points })),
-    rules: rulesFor(g.round || 2), done: g.done,
+    rules: rulesFor(g.round || 1), done: g.done,
     activeTeamId: g.round === 3 ? activeTeam(g) : g.round === 4 ? g.r4Team : undefined,
     order: g.round === 3 ? g.order : undefined, spinAt: g.round === 3 ? g.spinAt : undefined,
     tiles: g.round === 3 ? g.tiles.map((t) => ({ n: t.n, takenBy: t.takenBy, correct: t.correct })) : undefined,
@@ -173,18 +193,18 @@ app.put('/api/admin/participants', admin, (req, res) => {
 });
 app.post('/api/sessions', admin, (req, res) => {
   const mode: Mode = req.body?.mode === 'participants' ? 'participants' : 'zones';
-  const picks: { refId: string; startPoints: number }[] = Array.isArray(req.body?.teams) ? req.body.teams : [];
+  const picks: { refId: string }[] = Array.isArray(req.body?.teams) ? req.body.teams : [];
   const source: { id: string; name: string; color: string }[] = mode === 'zones' ? db.zones : db.participants;
-  const chosen = picks.map((p) => ({ z: source.find((z) => z.id === p.refId), start: Math.max(0, Math.floor(Number(p.startPoints) || 0)) })).filter((x) => x.z);
+  const chosen = picks.map((p) => ({ z: source.find((z) => z.id === p.refId), start: 0 })).filter((x) => x.z);
   if (chosen.length < 2) return res.status(400).json({ error: mode === 'zones' ? 'Pick at least two zones.' : 'Pick at least two participants.' });
   let code = rand(6);
   while (sessions.has(code)) code = rand(6);
   const session: Session = {
-    code, mode, createdAt: Date.now(), pin: digits(4), audience: new Map(), game: newGame(), roundLog: new Map(), reactBuf: [],
-    teams: chosen.map(({ z, start }) => ({ id: `${code}-${z!.id}`, zoneId: mode === 'zones' ? z!.id : '', name: z!.name, color: z!.color, connected: false, joinCode: rand(8), sockets: new Set(), total: start, start })),
+    code, mode, tbUsed: new Set(), createdAt: Date.now(), pin: digits(4), audience: new Map(), game: newGame(), roundLog: new Map(), reactBuf: [],
+    teams: chosen.map(({ z, start }) => ({ id: `${code}-${z!.id}`, zoneId: mode === 'zones' ? z!.id : '', name: z!.name, color: z!.color, connected: false, joinCode: rand(8), sockets: new Set(), total: start, start, tb: 0 })),
   };
   sessions.set(code, session);
-  const body: CreatedSession = { code, pin: session.pin, mode, teams: chosen.map(({ z, start }, i) => ({ refId: z!.id, name: z!.name, joinCode: session.teams[i].joinCode, startPoints: start })) };
+  const body: CreatedSession = { code, pin: session.pin, mode, teams: chosen.map(({ z, start }, i) => ({ refId: z!.id, name: z!.name, joinCode: session.teams[i].joinCode })) };
   res.json(body);
 });
 
@@ -256,7 +276,7 @@ function toResults(s: Session) {
   const g = s.game;
   clearTimeout(g.timer);
   g.phase = 'results';
-  if (g.round && !g.done.includes(g.round)) g.done.push(g.round);
+  if (g.round && g.round !== 5 && !g.done.includes(g.round)) g.done.push(g.round);
   emitGame(s);
 }
 
@@ -269,6 +289,7 @@ function startRound(s: Session, r: RoundNo): string | null {
   if (prev) for (const [id, p] of prev) { const t = s.teams.find((x) => x.id === id); if (t) t.total -= p; }
   const g = newGame(s.game.done);
   g.round = r; g.phase = 'intro';
+  if (r === 1) { g.qs = pool.slice(0, st.round1.count); g.seconds = st.round1.seconds; }
   if (r === 2) { g.qs = pool.slice(0, st.round2.count); g.seconds = st.round2.seconds; }
   if (r === 3) { g.tiles = shuffle(pool.slice(0, st.round3.tiles)).map((q, k) => ({ n: k + 1, q })); g.seconds = st.round3.seconds; }
   if (r === 4) g.seconds = st.round4.seconds;
@@ -310,13 +331,27 @@ function reveal(s: Session) {
     award(s, id, points);
     g.tiles[g.picked - 1].correct = ok;
     teams = [{ teamId: id, choice: a ? a.choice : null, correct: ok, points }];
+  } else if (g.round === 5) {
+    // Tie-break points never change the totals. They only order entries that are level on points.
+    teams = g.tbIds.map((id) => {
+      const a = g.teamAns.get(id);
+      const ok = !!a && a.choice === q.correct;
+      const frac = a ? Math.min(1, Math.max(0, g.endsAt - a.at) / (g.seconds * 1000)) : 0;
+      const points = ok ? Math.max(1, Math.round(st.tiebreak.maxPoints * frac)) : 0;
+      const t = s.teams.find((x) => x.id === id);
+      if (t) t.tb += points;
+      g.roundPts.set(id, (g.roundPts.get(id) ?? 0) + points);
+      g.last.set(id, points);
+      return { teamId: id, choice: a ? a.choice : null, correct: ok, points };
+    });
   } else {
-    const min = st.round2.minPercent / 100;
+    const cfg = g.round === 1 ? st.round1 : st.round2;
+    const min = cfg.minPercent / 100;
     teams = s.teams.map((t) => {
       const a = g.teamAns.get(t.id);
       const ok = !!a && a.choice === q.correct;
       const frac = a ? Math.min(1, Math.max(0, g.endsAt - a.at) / (g.seconds * 1000)) : 0;
-      const points = ok ? Math.round(st.round2.maxPoints * (min + (1 - min) * frac)) : 0;
+      const points = ok ? Math.round(cfg.maxPoints * (min + (1 - min) * frac)) : 0;
       award(s, t.id, points);
       return { teamId: t.id, choice: a ? a.choice : null, correct: ok, points };
     });
@@ -332,6 +367,23 @@ function reveal(s: Session) {
   g.phase = 'reveal';
   emitGame(s);
   for (const a of s.audience.values()) for (const id of a.sockets) io.to(id).emit('me', { points: a.points });
+}
+
+/** The moderator adds one extra question for a group that is level (key = their rank) or for everyone ('all'). */
+function startTiebreak(s: Session, key: string): string | null {
+  const g = s.game;
+  const rows = s.teams.map((t) => ({ teamId: t.id, name: t.name, total: t.total, tb: t.tb }));
+  const group = key === 'all' ? { teamIds: s.teams.map((t) => t.id) } : tiesOf(rows).find((x) => String(x.rank) === key);
+  if (!group) return `Those ${who(s)}s are no longer level. Check the standings.`;
+  const q = db.questions.find((x) => x.round === 5 && x.active && !s.tbUsed.has(x.id));
+  if (!q) return 'There are no unused tie-breaking questions left. Add more in Admin, under Questions, Tie-break.';
+  s.tbUsed.add(q.id);
+  clearTimeout(g.timer);
+  const ng = newGame(g.done);
+  Object.assign(ng, { round: 5 as const, phase: 'intro' as Phase, qs: [q], seconds: db.settings.tiebreak.seconds, tbIds: group.teamIds });
+  s.game = ng;
+  emitGame(s);
+  return null;
 }
 
 function pickTile(s: Session, n: number): string | null {
@@ -374,7 +426,7 @@ function r4End(s: Session) {
 function advance(s: Session): string | null {
   const g = s.game;
   if (g.phase === 'intro') {
-    if (g.round === 2) nextQ(s);
+    if (isMcq(g.round)) nextQ(s);
     else { g.phase = g.round === 3 ? 'spin' : 'select'; emitGame(s); }
     return null;
   }
@@ -385,7 +437,7 @@ function advance(s: Session): string | null {
     return null;
   }
   if (g.phase === 'reveal') {
-    if (g.round === 2) return nextQ(s), null;
+    if (isMcq(g.round)) return nextQ(s), null;
     g.turn++;
     if (g.turn >= g.tiles.length) toResults(s);
     else { g.phase = 'pick'; emitGame(s); }
@@ -464,12 +516,13 @@ io.on('connection', (socket: Socket) => {
     if (g.phase !== 'question' || !q || Date.now() > g.endsAt) return ack({ ok: false, error: 'Time is up for this question.' });
     if (!Number.isInteger(choice) || choice < 0 || choice >= q.options.length) return ack({ ok: false, error: 'Invalid option.' });
     if (team) {
+      if (g.round === 5 && !g.tbIds.includes(team.id)) return ack({ ok: false, error: `Only the tied ${who(s)}s answer this tie-breaker.` });
       if (g.round === 3 && team.id !== activeTeam(g)) return ack({ ok: false, error: `It’s not your ${who(s)}’s turn.` });
       if (g.teamAns.has(team.id)) return ack({ ok: false, error: `Your ${who(s)} has already answered.` });
       g.teamAns.set(team.id, { choice, at: Date.now() });
       ack({ ok: true });
       const stamp = g.endsAt;
-      const waiting = g.round === 3 ? [] : s.teams.filter((t) => t.sockets.size > 0 && !g.teamAns.has(t.id));
+      const waiting = g.round === 3 ? [] : s.teams.filter((t) => t.sockets.size > 0 && (g.round !== 5 || g.tbIds.includes(t.id)) && !g.teamAns.has(t.id));
       if (!waiting.length) setTimeout(() => g.endsAt === stamp && reveal(s), 800);
       return emitGame(s);
     }
@@ -515,7 +568,8 @@ io.on('connection', (socket: Socket) => {
     const g = s.game;
     const [cmd, arg] = String(action).split(':');
     let err: string | null = null;
-    if (cmd === 'start' && (g.phase === 'lobby' || g.phase === 'results') && [2, 3, 4].includes(Number(arg))) err = startRound(s, Number(arg) as RoundNo);
+    if (cmd === 'start' && (g.phase === 'lobby' || g.phase === 'results') && [1, 2, 3, 4].includes(Number(arg))) err = startRound(s, Number(arg) as RoundNo);
+    else if (cmd === 'tiebreak' && g.phase === 'results') err = startTiebreak(s, arg);
     else if (cmd === 'next') err = advance(s);
     else if (cmd === 'spin' && g.round === 3 && g.phase === 'spin' && !g.order.length) { g.order = shuffle(s.teams.map((t) => t.id)); g.spinAt = Date.now(); emitGame(s); }
     else if (cmd === 'randomTile' && g.round === 3 && g.phase === 'pick') {
@@ -531,15 +585,15 @@ io.on('connection', (socket: Socket) => {
       if (!g.r4Queue.length) r4End(s); else emitGame(s);
     }
     else if (cmd === 'endPlay' && g.phase === 'play') r4End(s);
-    else if (cmd === 'predict' && g.phase === 'intro') { g.phase = 'predict'; emitGame(s); }
+    else if (cmd === 'predict' && g.phase === 'intro' && g.round !== 5) { g.phase = 'predict'; emitGame(s); }
     else if (cmd === 'closePredict' && g.phase === 'predict') { g.phase = 'intro'; emitGame(s); }
     else if (cmd === 'standings' && g.phase === 'results') { g.phase = 'standings'; emitGame(s); }
     else if (cmd === 'leaderboard' && g.phase === 'results') { g.phase = 'leaderboard'; emitGame(s); }
     else if (cmd === 'final' && g.phase === 'results') { g.phase = 'final'; emitGame(s); }
     else if (cmd === 'reset') {
       clearTimeout(g.timer);
-      s.game = newGame(); s.roundLog.clear();
-      s.teams.forEach((t) => (t.total = t.start)); s.audience.forEach((a) => (a.points = 0));
+      s.game = newGame(); s.roundLog.clear(); s.tbUsed.clear();
+      s.teams.forEach((t) => { t.total = t.start; t.tb = 0; }); s.audience.forEach((a) => (a.points = 0));
       emitGame(s);
     }
     else err = 'That action isn’t available right now.';

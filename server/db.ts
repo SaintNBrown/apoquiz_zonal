@@ -2,7 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { randomUUID } from 'crypto';
 import { zones as seedZones } from '../src/zones.tsx';
-import type { Participant, Question, RoundNo, SessionDetail, Settings, Zone } from '../shared/types';
+import type { Participant, QRound, Question, SessionDetail, Settings, Zone } from '../shared/types';
 
 /** Firm, saturated colours that all read clearly with white text. */
 export const PALETTE = ['#2563EB', '#EA580C', '#16A34A', '#7C3AED', '#DB2777', '#0891B2', '#B45309', '#DC2626', '#0D9488', '#4F46E5', '#9333EA', '#0284C7', '#65A30D', '#C2410C', '#BE185D', '#1D4ED8'];
@@ -21,17 +21,25 @@ function withColors(list: { id: string; name: string }[]): Zone[] {
 export interface Db { zones: Zone[]; participants: Participant[]; questions: Question[]; settings: Settings; archive: SessionDetail[] }
 
 export const DEFAULT_SETTINGS: Settings = {
+  round1: { count: 20, seconds: 15, maxPoints: 1000, minPercent: 30 },
+  tiebreak: { seconds: 20, maxPoints: 500 },
   round2: { count: 20, seconds: 15, maxPoints: 1000, minPercent: 30 },
   round3: { tiles: 25, seconds: 30, pointsPerTile: 1000 },
   round4: { count: 10, seconds: 60, pointsPerCorrect: 1000 },
   audience: { pointsPerCorrect: 100, leaderboardSize: 100 },
 };
 
-const mc = (round: RoundNo, text: string, options: string[], correct: number, points = 0): Question =>
+const mc = (round: QRound, text: string, options: string[], correct: number, points = 0): Question =>
   ({ id: randomUUID(), round, text, options, correct, answer: '', points, active: true });
 const spoken = (text: string, answer: string): Question =>
   ({ id: randomUUID(), round: 4, text, options: [], correct: -1, answer, points: 0, active: true });
 const seedQuestions: Question[] = [
+  mc(1, 'Who led the Israelites across the Jordan into the Promised Land?', ['Moses', 'Joshua', 'Caleb', 'Aaron'], 1),
+  mc(1, 'What is the first book of the New Testament?', ['Mark', 'Acts', 'Matthew', 'Romans'], 2),
+  mc(1, 'Which disciple denied Jesus three times?', ['Thomas', 'Peter', 'Judas', 'Philip'], 1),
+  mc(5, 'How many books are in the Bible?', ['56', '66', '72', '39'], 1),
+  mc(5, 'On which day did God create the sun and the moon?', ['Second', 'Third', 'Fourth', 'Fifth'], 2),
+  mc(5, 'Who was swallowed by a great fish?', ['Jonah', 'Job', 'Joel', 'Josiah'], 0),
   mc(2, 'Which Gospel contains the longest “High Priestly Prayer” of Jesus?', ['Matthew', 'Mark', 'Luke', 'John'], 3),
   mc(2, 'Who was thrown into the lions’ den for praying to God?', ['Daniel', 'Elijah', 'Jonah', 'Samson'], 0),
   mc(2, 'How many disciples did Jesus choose?', ['7', '10', '12', '70'], 2),
@@ -52,10 +60,11 @@ function load(): Db {
       zones: d.zones ?? withColors(seedZones),
       participants: d.participants ?? [],
       archive: d.archive ?? [],
-      // Round 1 now happens offline, so older "round 1" questions become Round 2.
-      questions: (d.questions ?? seedQuestions).map((x: Omit<Question, "round"> & { round: number }) => ({ ...x, round: x.round === 1 ? 2 : x.round })),
+      questions: d.questions ?? seedQuestions,
       settings: {
-        round2: { ...DEFAULT_SETTINGS.round2, ...(st.round2 ?? st.round1) },
+        round1: { ...DEFAULT_SETTINGS.round1, ...st.round1 },
+        round2: { ...DEFAULT_SETTINGS.round2, ...st.round2 },
+        tiebreak: { ...DEFAULT_SETTINGS.tiebreak, ...st.tiebreak },
         round3: { ...DEFAULT_SETTINGS.round3, ...st.round3 },
         round4: { ...DEFAULT_SETTINGS.round4, ...st.round4 },
         audience: { ...DEFAULT_SETTINGS.audience, ...st.audience },
@@ -115,7 +124,7 @@ export function cleanQuestions(x: any): Question[] | string {
   for (const [n, item] of x.entries()) {
     const label = `Question ${n + 1}`;
     const round = Number(item?.round);
-    if (![2, 3, 4].includes(round)) return `${label}: choose a round.`;
+    if (![1, 2, 3, 4, 5].includes(round)) return `${label}: choose a round.`;
     const text = String(item.text ?? '').trim();
     if (!text) return `${label}: write the question text.`;
     const answer = String(item.answer ?? '').trim();
@@ -132,7 +141,7 @@ export function cleanQuestions(x: any): Question[] | string {
       correct = raw.slice(0, c).filter(Boolean).length;
     }
     out.push({
-      id: String(item.id || randomUUID()), round: round as RoundNo, text, options, correct, answer,
+      id: String(item.id || randomUUID()), round: round as QRound, text, options, correct, answer,
       points: Math.max(0, Math.floor(Number(item.points) || 0)), active: item.active !== false,
     });
   }
@@ -140,6 +149,9 @@ export function cleanQuestions(x: any): Question[] | string {
 }
 
 const FIELDS: [keyof Settings, string, number, number, string][] = [
+  ['round1', 'count', 1, 100, 'Round 1 questions'], ['round1', 'seconds', 5, 120, 'Round 1 seconds per question'],
+  ['round1', 'maxPoints', 1, 100000, 'Round 1 maximum points'], ['round1', 'minPercent', 0, 100, 'Round 1 minimum points (%)'],
+  ['tiebreak', 'seconds', 5, 120, 'Tie-breaker seconds'], ['tiebreak', 'maxPoints', 1, 100000, 'Tie-breaker maximum points'],
   ['round2', 'count', 1, 100, 'Round 2 questions'], ['round2', 'seconds', 5, 120, 'Round 2 seconds per question'],
   ['round2', 'maxPoints', 1, 100000, 'Round 2 maximum points'], ['round2', 'minPercent', 0, 100, 'Round 2 minimum points (%)'],
   ['round3', 'tiles', 1, 100, 'Round 3 tiles'], ['round3', 'seconds', 5, 300, 'Round 3 seconds per tile question'],
@@ -149,7 +161,7 @@ const FIELDS: [keyof Settings, string, number, number, string][] = [
   ['audience', 'pointsPerCorrect', 0, 100000, 'Audience points per correct answer'], ['audience', 'leaderboardSize', 1, 500, 'Audience leaderboard size'],
 ];
 export function cleanSettings(x: any): Settings | string {
-  const out: any = { round2: {}, round3: {}, round4: {}, audience: {} };
+  const out: any = { round1: {}, tiebreak: {}, round2: {}, round3: {}, round4: {}, audience: {} };
   for (const [g, k, min, max, label] of FIELDS) {
     const n = Number(x?.[g]?.[k]);
     if (!Number.isInteger(n) || n < min || n > max) return `${label} must be a whole number from ${min} to ${max}.`;

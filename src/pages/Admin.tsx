@@ -3,7 +3,7 @@ import { Alert, Brand, zone } from '../ui';
 import { Icon } from '../icons';
 import { adminApi } from '../lib/api';
 import { ROUND_NAMES } from '../config';
-import type { AdminData, CreatedSession, Mode, Participant, Question, RoundNo, SessionDetail, SessionSummary, Settings, Zone } from '../../shared/types';
+import type { AdminData, CreatedSession, Mode, Participant, Question, QRound, SessionDetail, SessionSummary, Settings, Zone } from '../../shared/types';
 
 const uid = () => Math.random().toString(36).slice(2) + Date.now().toString(36);
 type Tab = 'sessions' | 'zones' | 'participants' | 'questions' | 'settings';
@@ -50,7 +50,7 @@ function ZonesTab({ k, data, onData, notify }: TabProps) {
 
 function QuestionsTab({ k, data, onData, notify }: TabProps) {
   const [rows, setRows] = useState<Question[]>(data.questions);
-  const [round, setRound] = useState<RoundNo>(2);
+  const [round, setRound] = useState<QRound>(1);
   const patch = (id: string, p: Partial<Question>) => setRows(rows.map((r) => (r.id === id ? { ...r, ...p } : r)));
   const move = (id: string, d: -1 | 1) => {
     const same = rows.filter((r) => r.round === round);
@@ -61,11 +61,11 @@ function QuestionsTab({ k, data, onData, notify }: TabProps) {
   };
   const mine = rows.filter((r) => r.round === round);
   const st = data.settings;
-  const limit = round === 2 ? st.round2.count : round === 3 ? st.round3.tiles : st.round4.count;
+  const limit = round === 1 ? st.round1.count : round === 2 ? st.round2.count : round === 3 ? st.round3.tiles : round === 4 ? st.round4.count : 0;
   return (
     <>
-      <div className="seg" role="tablist">{([2, 3, 4] as RoundNo[]).map((r) => <button key={r} role="tab" aria-selected={round === r} className={round === r ? 'on' : ''} onClick={() => setRound(r)}>Round {r}<small>{ROUND_NAMES[r]}</small></button>)}</div>
-      <p className="hint">{mine.filter((q) => q.active).length} active. The first {limit} active questions are used{round === 3 ? ', one per tile' : round === 4 ? ' for each team' : ''}. Use the arrows to reorder.</p>
+      <div className="seg" role="tablist">{([1, 2, 3, 4, 5] as QRound[]).map((r) => <button key={r} role="tab" aria-selected={round === r} className={round === r ? 'on' : ''} onClick={() => setRound(r)}>{r === 5 ? 'Tie-break' : `Round ${r}`}<small>{ROUND_NAMES[r]}</small></button>)}</div>
+      <p className="hint">{mine.filter((q) => q.active).length} active. {round === 5 ? 'The moderator adds these one at a time to break ties, in this order. Each is used once per session.' : `The first ${limit} active questions are used${round === 3 ? ', one per tile' : round === 4 ? ' for each team' : ''}.`} Use the arrows to reorder.</p>
       <div className="stack-g">
         {mine.map((q, n) => (
           <article key={q.id} className={`qcard${q.active ? '' : ' off'}`}>
@@ -106,9 +106,11 @@ function QuestionsTab({ k, data, onData, notify }: TabProps) {
 }
 
 const GROUPS: { g: keyof Settings; title: string; note: string; fields: [string, string][] }[] = [
-  { g: 'round2', title: 'Round 2 · Quick Fire', note: 'Timed multiple choice. Faster correct answers score more.', fields: [['count', 'Number of questions'], ['seconds', 'Seconds per question'], ['maxPoints', 'Points for an instant correct answer'], ['minPercent', 'Points at the last second (%)']] },
+  { g: 'round1', title: 'Round 1 · Quick Fire', note: 'Timed multiple choice. Faster correct answers score more.', fields: [['count', 'Number of questions'], ['seconds', 'Seconds per question'], ['maxPoints', 'Points for an instant correct answer'], ['minPercent', 'Points at the last second (%)']] },
+  { g: 'round2', title: 'Round 2 · Rapid Fire', note: 'Timed multiple choice. Faster correct answers score more.', fields: [['count', 'Number of questions'], ['seconds', 'Seconds per question'], ['maxPoints', 'Points for an instant correct answer'], ['minPercent', 'Points at the last second (%)']] },
   { g: 'round3', title: 'Round 3 · Tile Blitz', note: 'Teams take turns choosing tiles. Each tile holds a question.', fields: [['tiles', 'Number of tiles'], ['seconds', 'Seconds per tile question'], ['pointsPerTile', 'Default points per tile']] },
   { g: 'round4', title: 'Round 4 · Ultimate Challenge', note: 'One team at a time, answering out loud against the clock.', fields: [['count', 'Questions per team'], ['seconds', 'Seconds on the clock'], ['pointsPerCorrect', 'Points per correct answer']] },
+  { g: 'tiebreak', title: 'Tie-breaker', note: 'Extra questions the moderator can add after Round 2. Only the entries that are level answer. These points only order equal totals; they never change the totals.', fields: [['seconds', 'Seconds on the clock'], ['maxPoints', 'Points for an instant correct answer']] },
   { g: 'audience', title: 'Audience', note: 'Audience members answer Rounds 2 and 3 for their own points.', fields: [['pointsPerCorrect', 'Points per correct answer'], ['leaderboardSize', 'Leaderboard size (top N rewarded)']] },
 ];
 function SettingsTab({ k, data, onData, notify }: TabProps) {
@@ -153,8 +155,8 @@ function Codes({ made, notify }: { made: CreatedSession; notify: Notify }) {
     <section className="panel">
       <div className="kpis"><div><b>{made.code}</b><span>session code</span></div><div><b>{made.pin}</b><span>moderator PIN</span></div><div><b>{modeName(made.mode)}</b><span>session type</span></div></div>
       <div className="tscroll">
-        <table className="tbl"><thead><tr><th>{label}</th><th>{made.mode === 'zones' ? 'Team' : 'Participant'} code</th><th className="end">Round 1 points</th></tr></thead>
-          <tbody>{made.teams.map((t) => <tr key={t.refId}><td>{t.name}</td><td><code>{t.joinCode}</code></td><td className="end">{t.startPoints}</td></tr>)}</tbody></table>
+        <table className="tbl"><thead><tr><th>{label}</th><th>{made.mode === 'zones' ? 'Team' : 'Participant'} code</th></tr></thead>
+          <tbody>{made.teams.map((t) => <tr key={t.refId}><td>{t.name}</td><td><code>{t.joinCode}</code></td></tr>)}</tbody></table>
       </div>
       <div className="actions"><button className="btn ghost sm" onClick={copy}>Copy all codes</button></div>
     </section>
@@ -171,7 +173,7 @@ function CreateSession({ k, data, onCreated, onCancel }: { k: string; data: Admi
   const active = (r: number) => data.questions.filter((q) => q.round === r && q.active).length;
   async function create() {
     setError('');
-    try { onCreated(await adminApi<CreatedSession>(k, '/api/sessions', 'POST', { mode, teams: ids.map((refId) => ({ refId, startPoints: picked[refId] })) })); } catch (e) { setError((e as Error).message); }
+    try { onCreated(await adminApi<CreatedSession>(k, '/api/sessions', 'POST', { mode, teams: ids.map((refId) => ({ refId })) })); } catch (e) { setError((e as Error).message); }
   }
   return (
     <section className="panel">
@@ -183,17 +185,17 @@ function CreateSession({ k, data, onCreated, onCancel }: { k: string; data: Admi
       </div>
       {!items.length ? <Alert kind="info">{mode === 'zones' ? 'There are no zones yet. Add them in the Zones tab.' : 'There are no participants yet. Add them in the Participants tab.'}</Alert> : (
         <>
-          <p className="hint">Round 1 is played offline, so enter each {mode === 'zones' ? 'zone' : 'participant'}’s Round 1 score as its starting points.</p>
+          
           <div className="actions"><button className="btn ghost sm" onClick={() => setPicked(Object.fromEntries(items.map((i) => [i.id, picked[i.id] ?? 0])))}>Select all</button><button className="btn ghost sm" onClick={() => setPicked({})}>Select none</button><span className="muted">{ids.length} selected</span></div>
           <div className="tscroll">
             <table className="tbl">
-              <thead><tr><th>Take part</th><th>{mode === 'zones' ? 'Zone' : 'Participant'}</th><th className="end">Round 1 points</th></tr></thead>
+              <thead><tr><th>Take part</th><th>{mode === 'zones' ? 'Zone' : 'Participant'}</th></tr></thead>
               <tbody>
                 {items.map((z) => (
                   <tr key={z.id} style={zone(z.color)}>
                     <td><input type="checkbox" checked={z.id in picked} onChange={(e) => { const n = { ...picked }; if (e.target.checked) n[z.id] = 0; else delete n[z.id]; setPicked(n); }} aria-label={`Include ${z.name}`} /></td>
                     <td><span className="zone-dot" /> {z.name}</td>
-                    <td className="end"><input type="number" min={0} disabled={!(z.id in picked)} value={picked[z.id] ?? 0} onChange={(e) => setPicked({ ...picked, [z.id]: Number(e.target.value) })} aria-label={`${z.name} Round 1 points`} /></td>
+                    
                   </tr>
                 ))}
               </tbody>
@@ -220,7 +222,7 @@ function SessionResults({ k, code, onBack, notify }: { k: string; code: string; 
   if (!d) return <p className="hint">Loading results…</p>;
   const noun = d.mode === 'zones' ? 'Zone' : 'Participant';
   let rank = 0;
-  const ranked = d.results.map((r, i) => { if (i === 0 || r.total !== d.results[i - 1].total) rank = i + 1; return { ...r, rank }; });
+  const ranked = d.results.map((r, i) => { if (i === 0 || r.total !== d.results[i - 1].total || r.tb !== d.results[i - 1].tb) rank = i + 1; return { ...r, rank }; });
   let arank = 0;
   const aud = d.audienceRows.map((r, i) => { if (i === 0 || r.points !== d.audienceRows[i - 1].points) arank = i + 1; return { ...r, rank: arank }; });
   const live = d.status === 'active';
@@ -237,14 +239,14 @@ function SessionResults({ k, code, onBack, notify }: { k: string; code: string; 
           </details>
         )}
         <h2>Accumulated results · {noun}s</h2>
-        <p className="hint">Round 1 is the offline score entered when the session was created. The total adds Rounds 2 to 4.</p>
+        <p className="hint">The total adds Rounds 1 to 4. TB shows tie-break points, which only order entries that are level on the total.</p>
         <div className="tscroll">
           <table className="tbl results">
-            <thead><tr><th>#</th><th>{noun}</th><th className="num">R1</th><th className="num">R2</th><th className="num">R3</th><th className="num">R4</th><th className="num">Total</th></tr></thead>
-            <tbody>{ranked.map((r) => <tr key={r.teamId} style={zone(r.color)}><td>{r.rank}</td><td><span className="zone-dot" /> {r.name}</td><td className="num">{r.start}</td><td className="num">{r.r2}</td><td className="num">{r.r3}</td><td className="num">{r.r4}</td><td className="num tot">{r.total}</td></tr>)}</tbody>
+            <thead><tr><th>#</th><th>{noun}</th><th className="num">R1</th><th className="num">R2</th><th className="num">R3</th><th className="num">R4</th><th className="num">TB</th><th className="num">Total</th></tr></thead>
+            <tbody>{ranked.map((r) => <tr key={r.teamId} style={zone(r.color)}><td>{r.rank}</td><td><span className="zone-dot" /> {r.name}</td><td className="num">{r.r1}</td><td className="num">{r.r2}</td><td className="num">{r.r3}</td><td className="num">{r.r4}</td><td className="num">{r.tb}</td><td className="num tot">{r.total}</td></tr>)}</tbody>
           </table>
         </div>
-        <div className="actions"><button className="btn ghost sm" onClick={() => download(`results-${d.code}.csv`, csv([['Rank', noun, 'Round 1', 'Round 2', 'Round 3', 'Round 4', 'Total'], ...ranked.map((r) => [r.rank, r.name, r.start, r.r2, r.r3, r.r4, r.total])]))}>Download results (CSV)</button></div>
+        <div className="actions"><button className="btn ghost sm" onClick={() => download(`results-${d.code}.csv`, csv([['Rank', noun, 'Round 1', 'Round 2', 'Round 3', 'Round 4', 'Tie-break', 'Total'], ...ranked.map((r) => [r.rank, r.name, r.r1, r.r2, r.r3, r.r4, r.tb, r.total])]))}>Download results (CSV)</button></div>
       </section>
       <section className="panel" style={{ marginTop: '1rem' }}>
         <h2>Audience results · {aud.length} with points</h2>
