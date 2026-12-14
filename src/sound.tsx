@@ -139,7 +139,7 @@ export function playTick(left: number, total: number) {
 
   else if (stage === 'end') {
     // One soft, pleasant completion tone.
-    tone(784, 0.42, 0.085);
+    tone(784, 1.2, 0.085);
   }
 }
 
