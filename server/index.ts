@@ -3,11 +3,18 @@ import http from 'http';
 import fs from 'fs';
 import path from 'path';
 import { Server, type Socket } from 'socket.io';
-import { cleanParticipants, cleanQuestions, cleanSettings, cleanZones, db, save } from './db';
+import { archiveSession, cleanParticipants, cleanQuestions, cleanSettings, cleanZones, db, initDb, save, usingSupabase } from './db';
 import { validateAudience } from '../shared/validate';
 import type { Ack, BreakdownRow, CreatedSession, Mode, SessionDetail, SessionSummary, GameState, JoinAck, JoinPayload, Lobby, Phase, QRound, Question, RevealInfo, RoundNo, TeamInfo, TieGroup } from '../shared/types';
 
 const ADMIN_KEY = process.env.ADMIN_KEY ?? 'admin';
+if (!process.env.ADMIN_KEY) {
+  if (process.env.NODE_ENV === 'production' || process.env.RENDER) {
+    console.error('ADMIN_KEY is not set. Set it to a secret value in your host’s environment variables, then redeploy.');
+    process.exit(1);
+  }
+  console.warn('Using the default admin key "admin". Set ADMIN_KEY before putting this online.');
+}
 const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const rand = (n: number) => Array.from({ length: n }, () => ALPHABET[Math.floor(Math.random() * ALPHABET.length)]).join('');
 const digits = (n: number) => Array.from({ length: n }, () => Math.floor(Math.random() * 10)).join('');
@@ -163,32 +170,48 @@ app.use((req, res, next) => {
   if (req.method === 'OPTIONS') return void res.sendStatus(204);
   next();
 });
+/** Saves to the database. If that fails the caller undoes its change, so what you see always matches what is stored. */
+async function persist(res: Response): Promise<boolean> {
+  try { await save(); return true; } catch (e) {
+    console.error('Save failed:', e);
+    res.status(500).json({ error: 'Your change could not be saved to the database, so it was not applied. Check the server’s Supabase settings and try again.' });
+    return false;
+  }
+}
 app.get('/healthz', (_req, res) => res.send('ok'));
 app.use(express.json());
 const admin = (req: Request, res: Response, next: NextFunction) =>
   req.header('x-admin-key') === ADMIN_KEY ? next() : res.status(401).json({ error: 'Wrong admin key.' });
 
 app.get('/api/zones', (_req, res) => res.json(db.zones));
-app.get('/api/admin/data', admin, (_req, res) => res.json({ zones: db.zones, participants: db.participants, questions: db.questions, settings: db.settings }));
-app.put('/api/admin/zones', admin, (req, res) => {
+app.get('/api/admin/data', admin, (_req, res) => res.json({ zones: db.zones, participants: db.participants, questions: db.questions, settings: db.settings, storage: usingSupabase ? 'supabase' : 'file' }));
+app.put('/api/admin/zones', admin, async (req, res) => {
   const r = cleanZones(req.body);
   if (typeof r === 'string') return res.status(400).json({ error: r });
-  db.zones = r; save(); res.json(r);
+  const prev = db.zones; db.zones = r;
+  if (!(await persist(res))) { db.zones = prev; return; }
+  res.json(r);
 });
-app.put('/api/admin/questions', admin, (req, res) => {
+app.put('/api/admin/questions', admin, async (req, res) => {
   const r = cleanQuestions(req.body);
   if (typeof r === 'string') return res.status(400).json({ error: r });
-  db.questions = r; save(); res.json(r);
+  const prev = db.questions; db.questions = r;
+  if (!(await persist(res))) { db.questions = prev; return; }
+  res.json(r);
 });
-app.put('/api/admin/settings', admin, (req, res) => {
+app.put('/api/admin/settings', admin, async (req, res) => {
   const r = cleanSettings(req.body);
   if (typeof r === 'string') return res.status(400).json({ error: r });
-  db.settings = r; save(); res.json(r);
+  const prev = db.settings; db.settings = r;
+  if (!(await persist(res))) { db.settings = prev; return; }
+  res.json(r);
 });
-app.put('/api/admin/participants', admin, (req, res) => {
+app.put('/api/admin/participants', admin, async (req, res) => {
   const r = cleanParticipants(req.body);
   if (typeof r === 'string') return res.status(400).json({ error: r });
-  db.participants = r; save(); res.json(r);
+  const prev = db.participants; db.participants = r;
+  if (!(await persist(res))) { db.participants = prev; return; }
+  res.json(r);
 });
 app.post('/api/sessions', admin, (req, res) => {
   const mode: Mode = req.body?.mode === 'participants' ? 'participants' : 'zones';
@@ -225,13 +248,15 @@ app.get('/api/admin/sessions/:code', admin, (req, res) => {
   const old = db.archive.find((d) => d.code === code);
   return old ? res.json(old) : res.status(404).json({ error: 'Session not found.' });
 });
-app.delete('/api/admin/sessions/:code', admin, (req, res) => {
+app.delete('/api/admin/sessions/:code', admin, async (req, res) => {
   const s = sessions.get(String(req.params.code).toUpperCase());
   if (!s) return res.status(404).json({ error: 'That session is not active. It may already have ended.' });
-  clearTimeout(s.game.timer);
   const detail: SessionDetail = { ...detailOf(s, false), status: 'ended', endedAt: Date.now() };
-  db.archive = [detail, ...db.archive].slice(0, 50); // final results stay available in Admin
-  save();
+  try { await archiveSession(detail); } catch (e) { // final results stay available in Admin, so don't end the session unless they were saved
+    console.error('Archive failed:', e);
+    return res.status(500).json({ error: 'The final results could not be saved to the database, so the session was NOT ended. Try again.' });
+  }
+  clearTimeout(s.game.timer);
   io.to(room(s.code)).emit('ended');
   setTimeout(() => io.in(room(s.code)).disconnectSockets(true), 400);
   sessions.delete(s.code);
@@ -608,4 +633,5 @@ io.on('connection', (socket: Socket) => {
 });
 
 const PORT = Number(process.env.PORT ?? 4000);
-server.listen(PORT, () => console.log(`Quiz server on :${PORT} (admin key: ${ADMIN_KEY})`));
+await initDb();
+server.listen(PORT, () => console.log(`Quiz server on :${PORT}`));

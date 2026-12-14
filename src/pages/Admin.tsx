@@ -118,6 +118,7 @@ function SettingsTab({ k, data, onData, notify }: TabProps) {
   const set = (g: keyof Settings, key: string, v: string) => setS({ ...s, [g]: { ...s[g], [key]: Number(v) } });
   return (
     <>
+      <Alert kind={data.storage === 'supabase' ? 'success' : 'info'}>{data.storage === 'supabase' ? 'Zones, participants, questions, settings and ended-session results are saved in Supabase, so they survive redeploys.' : 'Data is saved in a file on the server. Most hosts erase it on every redeploy. Connect Supabase to keep it (see EVENT_GUIDE.md).'}</Alert>
       <div className="stack-g">
         {GROUPS.map((grp) => (
           <section className="panel" key={grp.g}>

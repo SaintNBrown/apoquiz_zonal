@@ -1,22 +1,4 @@
-# Dependencies
-node_modules/
-
-# Environment variables
+node_modules
+dist
+data
 .env
-.env.*
-!.env.example
-
-# Build output
-dist/
-build/
-
-# IDE
-.idea/
-.vscode/
-
-# OS files
-.DS_Store
-Thumbs.db
-
-# Logs
-*.log

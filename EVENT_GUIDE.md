@@ -39,11 +39,32 @@ The Big screen plays a gentle tick when time is getting short, a sharper rising 
 - **Results:** open a session under Sessions, Results for the accumulated results of everyone across Rounds 1 to 3 (plus tie-break points) and the full audience results, with CSV downloads. The moderator can also show Overall standings on the Big screen.
 - **Ending a session:** Sessions, End session disconnects everyone and closes it. The final results stay in Admin.
 
+## Saving your data in Supabase (so it survives every deploy)
+Your zones, participants, questions, settings and the final results of ended sessions are stored in Supabase. Live sessions (a quiz that is running right now) stay in the server's memory, so don't redeploy during an event.
+
+**One-time setup**
+1. In Supabase, create a project (any region near your players).
+2. Open **SQL Editor, New query**, paste the contents of `supabase/schema.sql`, and press **Run**. This creates two tables and locks them so only your server can use them.
+3. Open **Project Settings, API** and copy two things: the **Project URL**, and the **service_role** secret key.
+4. In Render, open your service, **Environment**, and add: `SUPABASE_URL` (the Project URL), `SUPABASE_SERVICE_ROLE_KEY` (the service_role key) and `ADMIN_KEY` (your admin password). Save, and Render redeploys.
+5. Open `/admin`, go to **Settings**: the green note says your data is saved in Supabase. The first start fills it with sample questions you can edit or delete.
+
+**Rules for the key:** the service_role key is a master key. Keep it only in Render's environment settings. Never put it in the repo, in Netlify, or in anything that starts with `VITE_`. If it ever leaks, reset it in Supabase and update Render.
+
+**Putting your own questions in** (optional): make a `db.json` with your zones and questions, then run it against Supabase from your computer:
+1. Copy `.env.example` to `.env` and fill in the two Supabase values.
+2. Run `npm install`, then `npm run db:import -- path/to/db.json`.
+This replaces the zones, participants, questions and settings stored in Supabase with the file's contents. You can also just type or edit questions in Admin at any time.
+
+**If saving fails** (for example Supabase is paused or the key is wrong), Admin shows an error and the change is not applied, so what you see always matches what is stored. Ending a session also won't go through unless its final results were saved.
+
+**Running locally** without Supabase still works: with no Supabase values set, data is kept in `data/db.json` on your own computer.
+
 ## Tips
 - Any round can be replayed from the moderator's results screen. A replayed round replaces its old points.
 - Reset session returns everyone to zero. Use it only to rehearse again.
 - Do a full rehearsal with a few phones before the event.
-- Zones, questions and settings are saved in `data/db.json`. Live sessions are kept in memory, so avoid restarting the server during an event.
+- Live sessions are kept in memory, so avoid restarting the server during an event. Everything else is saved (see the Supabase section above).
 - Data from the earlier four-round version is converted automatically on first start: the old multiple-choice questions become Round 1, Tile Blitz becomes Round 2 and the Ultimate Challenge becomes Round 3.
 
 ## Hosting the website and the server separately (Netlify + a Node host)

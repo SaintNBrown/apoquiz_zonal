@@ -1,12 +1,17 @@
+# One Render service hosts the website, the admin, the live connection and the API.
+# Your questions and settings are stored in Supabase, so they survive every redeploy.
 services:
   - type: web
-    name: apoquiz-server
+    name: apoquiz
     runtime: node
-    buildCommand: npm install && npm run build
+    plan: starter            # always on; free plans go to sleep and the first join is slow
+    buildCommand: npm install --include=dev && npm run build
     startCommand: npm start
     healthCheckPath: /healthz
     envVars:
-      - key: ADMIN_KEY
+      - key: ADMIN_KEY                    # you set these three in the Render dashboard
         sync: false
-      - key: ALLOWED_ORIGIN
-        value: https://apoquiz-zonal.netlify.app
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false

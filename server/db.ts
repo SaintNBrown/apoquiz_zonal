@@ -1,4 +1,5 @@
 import fs from 'fs';
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import path from 'path';
 import { randomUUID } from 'crypto';
 import { zones as seedZones } from '../src/zones.tsx';
@@ -78,33 +79,93 @@ function migrate(d: any): any {
   };
 }
 
-function load(): Db {
-  try {
-    const d = migrate(JSON.parse(fs.readFileSync(FILE, 'utf8')));
-    const st = d.settings ?? {};
-    return {
-      zones: d.zones ?? withColors(seedZones),
-      participants: d.participants ?? [],
-      archive: d.archive ?? [],
-      questions: d.questions ?? seedQuestions,
-      settings: {
-        round1: { ...DEFAULT_SETTINGS.round1, ...st.round1 },
-        round2: { ...DEFAULT_SETTINGS.round2, ...st.round2 },
-        round3: { ...DEFAULT_SETTINGS.round3, ...st.round3 },
-        tiebreak: { ...DEFAULT_SETTINGS.tiebreak, ...st.tiebreak },
-        audience: { ...DEFAULT_SETTINGS.audience, ...st.audience },
-      },
-    };
-  } catch {
-    return { zones: withColors(seedZones), participants: [], archive: [], questions: seedQuestions, settings: DEFAULT_SETTINGS };
-  }
+/** Turns saved data (from the file or the database) into a complete Db, filling anything missing with defaults. */
+function build(raw: any): Db {
+  // Nothing saved yet: start from the sample zones, questions and settings.
+  if (!raw || Object.keys(raw).length === 0) return { zones: withColors(seedZones), participants: [], archive: [], questions: seedQuestions, settings: structuredClone(DEFAULT_SETTINGS) };
+  const d = migrate(raw);
+  const st = d.settings ?? {};
+  return {
+    zones: d.zones ?? withColors(seedZones),
+    participants: d.participants ?? [],
+    archive: d.archive ?? [],
+    questions: d.questions ?? seedQuestions,
+    settings: {
+      round1: { ...DEFAULT_SETTINGS.round1, ...st.round1 },
+      round2: { ...DEFAULT_SETTINGS.round2, ...st.round2 },
+      round3: { ...DEFAULT_SETTINGS.round3, ...st.round3 },
+      tiebreak: { ...DEFAULT_SETTINGS.tiebreak, ...st.tiebreak },
+      audience: { ...DEFAULT_SETTINGS.audience, ...st.audience },
+    },
+  };
 }
 
-export const db: Db = load();
-export const save = () => {
-  fs.mkdirSync(path.dirname(FILE), { recursive: true });
-  fs.writeFileSync(FILE, JSON.stringify({ schema: SCHEMA, ...db }, null, 2));
-};
+// ---- Storage: Supabase when configured, otherwise a local JSON file (handy for development) ----
+try { (process as unknown as { loadEnvFile?: (p?: string) => void }).loadEnvFile?.('.env'); } catch { /* no .env file */ }
+const SB_URL = process.env.SUPABASE_URL;
+const SB_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
+export const usingSupabase = !!(SB_URL && SB_KEY);
+// The service role key stays on the server. It must never reach the browser.
+const sb: SupabaseClient | null = usingSupabase ? createClient(SB_URL!, SB_KEY!, { auth: { persistSession: false, autoRefreshToken: false } }) : null;
+const ARCHIVE_KEEP = 200;
+
+function loadFile(): Db {
+  try { return build(JSON.parse(fs.readFileSync(FILE, 'utf8'))); } catch { return build({}); }
+}
+
+export const db: Db = usingSupabase ? build({}) : loadFile();
+
+/** Call once before the server starts listening. With Supabase it loads the saved data, or seeds it on the very first run. */
+export async function initDb(): Promise<void> {
+  if (!sb) { console.log(`Storage: local file ${FILE} (set SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY to use Supabase)`); return; }
+  const main = await sb.from('app_state').select('data').eq('id', 'main').maybeSingle();
+  if (main.error) throw new Error(`Could not read from Supabase (${main.error.message}). Check SUPABASE_URL, the service role key, and that supabase/schema.sql has been run.`);
+  if (main.data?.data) Object.assign(db, { ...build(main.data.data), archive: [] });
+  else { await save(); console.log('Supabase is empty: saved the starting zones, questions and settings.'); }
+  const arch = await sb.from('session_archive').select('data').order('ended_at', { ascending: false }).limit(ARCHIVE_KEEP);
+  if (arch.error) throw new Error(`Could not read the saved results from Supabase (${arch.error.message}).`);
+  db.archive = (arch.data ?? []).map((r: { data: SessionDetail }) => r.data);
+  console.log(`Storage: Supabase (${db.questions.length} questions, ${db.zones.length} zones, ${db.archive.length} saved sessions)`);
+}
+
+let chain: Promise<unknown> = Promise.resolve();
+/** Saves zones, participants, questions and settings. Writes are queued so they can't overlap. Rejects if the save failed. */
+export function save(): Promise<void> {
+  const run = async () => {
+    if (sb) {
+      const data = { schema: SCHEMA, zones: db.zones, participants: db.participants, questions: db.questions, settings: db.settings };
+      const { error } = await sb.from('app_state').upsert({ id: 'main', data, updated_at: new Date().toISOString() });
+      if (error) throw new Error(error.message);
+    } else {
+      fs.mkdirSync(path.dirname(FILE), { recursive: true });
+      fs.writeFileSync(FILE, JSON.stringify({ schema: SCHEMA, ...db }, null, 2));
+    }
+  };
+  const p = chain.then(run, run);
+  chain = p.catch(() => undefined);
+  return p;
+}
+
+/** Stores the final results of an ended session. Rejects if it could not be saved. */
+export async function archiveSession(d: SessionDetail): Promise<void> {
+  if (sb) {
+    const { error } = await sb.from('session_archive').upsert({ code: d.code, ended_at: new Date(d.endedAt ?? Date.now()).toISOString(), data: d });
+    if (error) throw new Error(error.message);
+  }
+  db.archive = [d, ...db.archive.filter((x) => x.code !== d.code)].slice(0, ARCHIVE_KEEP);
+  if (!sb) await save();
+}
+
+/** Loads a saved db.json (for example one made from a questions document) into the database. Used by `npm run db:import`. */
+export async function importRaw(raw: any): Promise<{ questions: number; zones: number; participants: number; sessions: number }> {
+  const next = build(raw);
+  const keep = db.archive;
+  Object.assign(db, next);
+  await save();
+  for (const a of next.archive) await archiveSession(a);
+  if (!next.archive.length) db.archive = keep;
+  return { questions: db.questions.length, zones: db.zones.length, participants: db.participants.length, sessions: next.archive.length };
+}
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 export function cleanZones(x: any): Zone[] | string {

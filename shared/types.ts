@@ -45,7 +45,7 @@ export interface Settings {
   tiebreak: { seconds: number; maxPoints: number };
   audience: { pointsPerCorrect: number; leaderboardSize: number };
 }
-export interface AdminData { zones: Zone[]; participants: Participant[]; questions: Question[]; settings: Settings }
+export interface AdminData { zones: Zone[]; participants: Participant[]; questions: Question[]; settings: Settings; storage?: 'supabase' | 'file' }
 
 export type Phase = 'lobby' | 'intro' | 'spin' | 'pick' | 'question' | 'reveal' | 'select' | 'play' | 'between' | 'results' | 'final' | 'predict' | 'leaderboard' | 'standings';
 export interface PublicQuestion { id: string; text: string; options: string[] }
