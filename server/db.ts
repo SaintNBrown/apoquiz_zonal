@@ -82,14 +82,14 @@ function migrate(d: any): any {
 /** Turns saved data (from the file or the database) into a complete Db, filling anything missing with defaults. */
 function build(raw: any): Db {
   // Nothing saved yet: start from the sample zones, questions and settings.
-  if (!raw || Object.keys(raw).length === 0) return { zones: withColors(seedZones), participants: [], archive: [], questions: seedQuestions, settings: structuredClone(DEFAULT_SETTINGS) };
+  if (!raw || Object.keys(raw).length === 0) return { zones: withColors(seedZones), participants: [], archive: [], questions: [], settings: structuredClone(DEFAULT_SETTINGS) };
   const d = migrate(raw);
   const st = d.settings ?? {};
   return {
     zones: d.zones ?? withColors(seedZones),
     participants: d.participants ?? [],
     archive: d.archive ?? [],
-    questions: d.questions ?? seedQuestions,
+    questions: d.questions ?? [],
     settings: {
       round1: { ...DEFAULT_SETTINGS.round1, ...st.round1 },
       round2: { ...DEFAULT_SETTINGS.round2, ...st.round2 },
